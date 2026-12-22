@@ -500,6 +500,9 @@ describe("PostgreSQL and Redis integration", () => {
     const lateAccept = await request(app).post(`/api/riders/${rider.id}/offers/${offer.id}/accept`)
       .set("Authorization", `Bearer ${rider.token}`);
     expect(lateAccept.status).toBe(409);
+    expect(await prisma.dispatchAttempt.count({
+      where: { orderId: firstId, riderId: rider.id, outcome: "TIMED_OUT" }
+    })).toBe(1);
     const riderRow = await prisma.rider.findUniqueOrThrow({ where: { id: rider.id } });
     expect(riderRow.activeCount + riderRow.reservedCount).toBeLessThanOrEqual(riderRow.capacity);
     expect(riderRow.reservedCount).toBe(0);

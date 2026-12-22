@@ -1,6 +1,52 @@
-# Tomato Live
+# Tomato Live - Delivery simulation
 
 Tomato Live is a TypeScript/Express modular-monolith backend for order creation, mock payment confirmation, restaurant state changes, concurrent rider dispatch, live rider location, SSE tracking, and grounded customer support. PostgreSQL is authoritative for orders and assignments; Redis provides rider GEO/freshness state, rate limiting, Pub/Sub, and BullMQ.
+
+## Delivery simulation
+
+Open **http://127.0.0.1:15173** on the isolated stack. In **Simulation**, set riders and orders, then click **Start Simulation**. No login is needed. **Test Scenarios** runs individual backend checks. **AI Support** answers questions about orders from the latest simulation. The header links to Swagger.
+
+### Start locally
+
+Use a disposable project. This stack binds the web and API services to loopback ports 15173 and 13000 and its own PostgreSQL and Redis to 15432 and 16379. Do not run another project on those ports. The API replica is internal. Use one management API per project. Keep these shell variables in a dedicated PowerShell session.
+
+```powershell
+npm ci
+$env:COMPOSE_PROJECT_NAME = "tomatocontrol"
+$env:COMPOSE_FILE = "compose.audit.yaml;compose.control.yaml"
+$env:AUDIT_JWT_SECRET = [guid]::NewGuid().ToString("N") + [guid]::NewGuid().ToString("N")
+$env:PAYMENT_WEBHOOK_SECRET = [guid]::NewGuid().ToString("N")
+$env:DATABASE_URL = "postgresql://tomato:tomato@127.0.0.1:15432/tomato_live"
+$env:REDIS_URL = "redis://127.0.0.1:16379"
+$env:NODE_ENV = "development"
+docker compose up -d --build --wait
+npm run db:seed
+```
+
+The API signs simulated payments internally. A random local test secret works when the simulator and receiving API share it. For official evaluation use the separate evaluator instructions below. The sandbox contains known demo logins and open actor creation. Never forward its ports publicly. Do not point it at a production database or an evaluator queue. Use `docker compose stop` from the same shell to stop the sandbox while retaining its volumes.
+
+For optional live AI use, supply CONTROL_LLM_KEY and CONTROL_LLM_MODEL to the control API environment before startup. Provider access may incur charges. Otherwise the support card explicitly reports fallback. No actor token or webhook secret is needed by the web build.
+
+### Running and reading a simulation
+
+- Choose 1 to 100 riders, 1 to 300 orders, 1 to 20 restaurants, 1 to 100 customers, capacity 1 or 2, and a duration of 1 to 300 seconds. Allow at least one second per ten orders. The simulator spaces order starts across the interval and can finish deliveries afterwards.
+- Watch the map and order activity. Select a destination or order to see its events and ETA. Assigned is cumulative. Waiting counts unfinished orders without an assignment. Dispatch latency measures the 95th percentile from restaurant readiness to first offer.
+- The 21 tests include offline riders and ignored offers. Their timeouts are real. Only one workload runs at once. Technical Details contains request paths and results.
+- Stop prevents further injection, permits in-flight operations to settle and retires only that run's actors. The report freezes before cleanup. Unfinished pre-pickup orders are cancelled via restaurant APIs. Already picked-up orders are completed via rider APIs. An incomplete or stopped run can therefore show pending orders in its saved report.
+- The demo keeps 24 reports in memory across sessions. Restarting the API clears reports. AI Support reads current order facts, which can change during cleanup.
+- Run `node scripts/verify-control.mjs` for protected API checks, a custom workload and the full scenario suite. Run `node scripts/verify-control.mjs load` separately for 200 and 300 orders. Both assume this dedicated seeded stack. The stale and timeout cases wait for real deadlines. No infrastructure controls are available through the web interface.
+
+See [FRONTEND_STATUS.md](./FRONTEND_STATUS.md) for measured results and known limits.
+
+For the optional desktop browser regression, install Microsoft Edge and make playwright-core available to the harness. This test creates real local demo orders. Run only when other workloads have finished.
+
+```powershell
+npm install --prefix "$env:TEMP\tomato-browser" playwright-core --no-audit --no-fund
+$env:NODE_PATH = "$env:TEMP\tomato-browser\node_modules"
+node scripts/verify-browser.mjs
+```
+
+Use a separate shell for the normal development or evaluator instructions below. Do not reuse the sandbox COMPOSE_FILE, project name or database variables there.
 
 ## Status and URLs
 
@@ -45,19 +91,9 @@ Compose starts a one-shot, non-destructive `prisma migrate deploy` service befor
 
 Environment values are validated at startup. `DATABASE_URL`, `REDIS_URL`, `JWT_SECRET`, and `PAYMENT_WEBHOOK_SECRET` are required. For this project's local evaluator-contract demo, set `PAYMENT_WEBHOOK_SECRET=whsec_aiopen_r2_test` in the ignored local `.env`; do not commit `.env` or copy this public evaluation value into production. `.env.example` intentionally leaves the value blank.
 
-## Frontend
+## Frontend development
 
-The React/TypeScript customer, restaurant, rider, and admin workspaces live in `web/`. They call the real API using bearer tokens stored for the current browser session. In local development, Vite proxies `/api`, health checks, and docs to the backend on port 3000.
-
-Start the backend API and worker using the Local setup steps above. In another PowerShell terminal:
-
-```powershell
-Set-Location web
-npm ci
-npm run dev
-```
-
-Open `http://localhost:5173`. The sign-in page includes the seeded demo account emails; each uses the demo password `tomato-demo-123`. The customer can browse API-backed menus, select a delivery point on the map, place an idempotent order, and use the development-only mock payment action. The frontend sends only the order ID; the server creates an HMAC-SHA256 signed event and verifies it through the same raw-body webhook verifier. No payment-provider account or client-side secret is used. On the rider dashboard, click the map near the restaurant, send the pin, then start simulated movement; every five seconds the UI posts the next position to the real rider-location API. Movement follows backend route stops after assignment. Stop it with the same control. Browser geolocation is not required. Maps use OpenStreetMap tiles and need browser internet access.
+The four role workspaces remain in web/src as reference components. The shipped entry opens Simulation. Use the isolated profile above for an interactive demo. Standalone Vite on port 5173 can preview the layout, but the demo API accepts browser mutations only from the local port 15173 origin. Rebuild the web service after edits with `docker compose up -d --build web` in the sandbox shell.
 
 Build the static frontend with `Set-Location web; npm ci; npm run build`. For a standalone static deployment, set `VITE_API_BASE_URL` at build time to the API origin and configure the API's `CORS_ORIGIN` to the frontend origin. The web server or ingress must forward `/api`, `/health`, `/docs`, and `/openapi.json` to the API. Do not buffer `/api/orders/:id/track` responses; use long-lived upstream timeouts for SSE. Alternatively, the Compose web image serves the frontend and reverse-proxies API and SSE traffic on the same origin.
 
@@ -72,15 +108,7 @@ Build the static frontend with `Set-Location web; npm ci; npm run build`. For a 
 | Rider | `rider@tomato.local` |
 | Admin | `admin@tomato.local` |
 
-These are demo credentials only. The seed aborts in `NODE_ENV=production`. To demonstrate an order end to end:
-
-1. Start the API and worker, then sign in as the customer. Place an order for Tomato Demo Kitchen and choose a delivery point nearby.
-2. In order history, select **Complete mock payment**. This calls the development-only API; the server signs and verifies the exact webhook event using the configured `PAYMENT_WEBHOOK_SECRET`. Repeating the action for the same order is idempotent.
-3. Sign in as the restaurant, accept the paid order, then mark it ready. Dispatch is queued through the outbox and processed asynchronously by the worker.
-4. Sign in as the rider. Click near the restaurant on the route map and select **Send location**. The map opens near the seeded restaurant coordinates. Start simulated movement to send real location API updates every five seconds. The worker creates an offer for a recently located, eligible rider; accept it before the offer expires.
-5. Confirm pickup, then complete delivery from the rider's assigned-order card. While the rider is assigned, the customer can track authenticated SSE status, location, and backend ETA updates. Stop simulated movement when finished.
-
-The local demo order and all dashboard data come from the backend. No frontend-only order, payment, dispatch, or tracking responses are used. A rider must have a recent backend location ping before dispatch can reserve an offer.
+These accounts are for local API testing only. The seed aborts in production. The simulation page creates its own actors on the server and requires no seeded login.
 
 ## Evaluation hook and fixture menu
 

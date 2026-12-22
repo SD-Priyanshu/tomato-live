@@ -81,7 +81,18 @@ export async function dispatchOrder(orderId: string): Promise<void> {
   const pending = await prisma.offer.findFirst({ where: { orderId, state: "PENDING" } });
   if (pending) return;
 
-  const candidates = await getCandidateIds(order.restaurant);
+  let candidates = await getCandidateIds(order.restaurant);
+  // Only the isolated control stack registers a cohort. Manual and generated actors stay separate.
+  let scope: { riders: string[]; customers: string[] } | null = null;
+  let simulated = false;
+  if (env.NODE_ENV === "development" && process.env.ENABLE_CONTROL_CENTER === "true") {
+    scope = JSON.parse(await redis.get("tomato:control:actors") ?? "null");
+    if (scope) {
+      simulated = scope.customers.includes(order.customerId);
+      const members = new Set(scope.riders);
+      candidates = candidates.filter(candidate => members.has(candidate.id) === simulated);
+    }
+  }
   const recentAttempts = await prisma.dispatchAttempt.findMany({
     where: {
       orderId,
@@ -102,7 +113,7 @@ export async function dispatchOrder(orderId: string): Promise<void> {
     ids.length ? redis.zmscore(seenKey, ...ids) : [],
     ids.length ? redis.hmget(metadataKey, ...ids.flatMap(id => [id + ":lat", id + ":lng"])) : [],
     prisma.order.findMany({
-      where: { status: "READY", assignedRiderId: null, restaurant: {
+      where: { ...(scope ? {customerId: simulated ? {in:scope.customers} : {notIn:scope.customers}} : {}), status: "READY", assignedRiderId: null, restaurant: {
         lat: { gte: order.restaurant.lat - 0.15, lte: order.restaurant.lat + 0.15 }
       } }, select: { restaurant: { select: { lat: true, lng: true } } }
     })
@@ -266,6 +277,7 @@ export async function acceptOffer(riderId: string, offerId: string) {
     if (!deadline[0]?.valid) {
       await tx.offer.update({ where: { id: offerId }, data: { state: "EXPIRED" } });
       await tx.rider.update({ where: { id: riderId }, data: { reservedCount: { decrement: 1 } } });
+      await tx.dispatchAttempt.create({ data: { orderId: info.orderId, riderId, outcome: "TIMED_OUT" } });
       await tx.outbox.create({
         data: { type: "DISPATCH_RETRY", payload: { order_id: info.orderId, delay_ms: 0 } }
       });

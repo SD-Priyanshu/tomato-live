@@ -104,7 +104,7 @@ const toolDefinitions = [
   }
 }));
 
-async function callProvider(question: string, facts: Facts): Promise<string> {
+async function callProvider(question: string, facts: Facts): Promise<{reply:string;tools:string[]}> {
   if (!env.LLM_API_KEY || !env.LLM_MODEL) throw new Error("LLM provider is not configured");
   const endpoint = `${env.LLM_BASE_URL.replace(/\/$/, "")}/chat/completions`;
   const request = async (body: object) => {
@@ -175,7 +175,7 @@ async function callProvider(question: string, facts: Facts): Promise<string> {
   });
   const reply = final.choices[0]!.message.content?.trim();
   if (!reply || !choices.includes(reply)) throw new Error("Ungrounded provider reply");
-  return reply;
+  return {reply,tools:calls.map(call=>call.function.name)};
 }
 
 function statusText(facts: Facts): string {
@@ -215,8 +215,11 @@ supportRouter.post("/support/ask", rateLimit(RATE_LIMITS_PER_MINUTE.support, 60,
   const facts = await loadFacts(input.order_id);
   let mode = "fallback";
   let answer = answerFromFacts(facts);
+  let tools:string[]=[];
   try {
-    answer = await callProvider(input.question, facts);
+    const result=await callProvider(input.question, facts);
+    answer=result.reply;
+    tools=result.tools;
     mode = "llm";
   } catch (error) {
     req.log?.warn({ err: error, order_id: facts.order_id }, "Grounded support provider unavailable; using verified fallback");
@@ -228,6 +231,7 @@ supportRouter.post("/support/ask", rateLimit(RATE_LIMITS_PER_MINUTE.support, 60,
     eta_seconds: facts.eta_seconds,
     delay_reason: facts.delay_reason,
     as_of: facts.as_of,
-    mode
+    mode,
+    ...(req.actor!.role===Role.ADMIN && req.get("X-Control-Trace")==="1" ? {tools} : {})
   });
 });

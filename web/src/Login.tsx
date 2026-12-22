@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { FormEvent } from "react";
-import { ArrowRight, ChefHat, CircleCheck, Compass, ShieldCheck, ShoppingBag, Truck } from "lucide-react";
+import { ShieldCheck, ArrowRight, ChefHat, CircleCheck, Compass, ShoppingBag, Truck } from "lucide-react";
 import { api, getErrorMessage } from "./api";
 import type { Role, Session } from "./types";
 
@@ -8,7 +8,6 @@ const demoAccounts: Array<{ role: Role; label: string; email: string; icon: type
   { role: "CUSTOMER", label: "Customer", email: "customer@tomato.local", icon: ShoppingBag },
   { role: "RESTAURANT", label: "Restaurant", email: "restaurant@tomato.local", icon: ChefHat },
   { role: "RIDER", label: "Rider", email: "rider@tomato.local", icon: Truck },
-  { role: "ADMIN", label: "Admin", email: "admin@tomato.local", icon: ShieldCheck }
 ];
 
 export function Login({ onLogin }: { onLogin: (session: Session) => void }) {
@@ -19,7 +18,7 @@ export function Login({ onLogin }: { onLogin: (session: Session) => void }) {
 
   const chooseDemo = (account: typeof demoAccounts[number]) => {
     setEmail(account.email);
-    setPassword("tomato-demo-123");
+    setPassword("");
     setError("");
   };
 
@@ -75,7 +74,7 @@ export function Login({ onLogin }: { onLogin: (session: Session) => void }) {
             <h2>Sign in to your workspace</h2>
             <p>Use your role-specific demo account to explore live operations.</p>
           </div>
-          <div className="demo-heading"><span>QUICK DEMO ACCESS</span><span className="demo-password-hint">Password: tomato-demo-123</span></div>
+          <div className="demo-heading"><span>QUICK DEMO ACCESS</span></div>
           <div className="demo-grid">
             {demoAccounts.map((account) => {
               const Icon = account.icon;

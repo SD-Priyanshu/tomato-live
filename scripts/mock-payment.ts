@@ -16,6 +16,7 @@ export async function sendMockPayment(
   const signature = createHmac("sha256", secret).update(`${timestamp}.${body}`).digest("hex");
   const response = await fetch(new URL("/api/payments/webhook", baseUrl), {
     method: "POST",
+    signal: AbortSignal.timeout(12000),
     headers: {
       "content-type": "application/json",
       "X-Signature": `t=${timestamp},v1=${signature}`

@@ -1,4 +1,39 @@
-# Regression evidence | 22 December 2026
+## Dispatch Control Center regression | 22 December 2026
+
+These measurements use the dedicated loopback tomatocontrol stack with one controller, a second rate-limit API, real Redis/BullMQ and PostgreSQL. All runs used real HTTP calls and synthetic data. The earlier 96.354-second production-mode result below used a different workload schedule. These numbers are independent observations.
+
+| Dashboard measurement | 200 orders | 300 orders |
+|---|---:|---:|
+| Riders reporting online | 100 | 100 |
+| Created / paid / READY | 200 each | 300 each |
+| Assigned / picked up / delivered | 200 each | 300 each |
+| Offers generated and accepted | 200 | 300 |
+| Expired / pending / workflow errors | 0 / 0 / 0 | 0 / 0 / 0 |
+| Injection, including actor setup | 49.959 s | 74.926 s |
+| First creation to last delivery | 51.344 s | 76.906 s |
+| Drain after injection | 2.603 s | 2.401 s |
+| End-to-end controller duration before cleanup | 52.562 s | 77.327 s |
+| READY to first offer p50 / p95 / p99 | 108 / 221 / 265 ms | 150 / 193 / 251 ms |
+| Recorded workflow HTTP p50 / p95 / p99 | 21 / 298 / 543 ms | 17 / 259 / 350 ms |
+| Recorded HTTP calls | 3,809 | 5,613 |
+| Delivered orders per second | 3.90 | 3.90 |
+| Duplicate assignments / capacity violations / mismatches / failed jobs | 0 / 0 / 0 / 0 | 0 / 0 / 0 / 0 |
+
+Both presets used four orders per second. SQL grouped the otherwise isolated latitude bands by time gaps between repeated runs. The four cohorts had 200, 300, 200 and 300 distinct assignments with matching delivery events and release timestamps. The initial dashboard runs measured 51.408 and 76.877 seconds. The repeat results above matched PostgreSQL. Both BullMQ failed sets were empty when queried. API timing measures the simulator's requests and excludes the persistent SSE connection and dashboard polling.
+
+The original command `npm run simulate -- --evaluation --all-moving` ran with SIM_LAT=33 and DURATION_SECONDS=85 after extraction. It reported 300 deliveries, one SSE delivery sample, no errors, 261 ms first-offer p95 and 125 seconds including its fixed drain. SQL measured 89.208 seconds between first creation and last delivery. The CLI run preceded the optional route-recording callback used only by the control center.
+
+### Controls, browser and scenarios
+
+- An anonymous start returned 401, customer start 403, invalid rider count 400, unknown scenario 400, overlapping run 409 and cross-run support 404. Stopping an active run returned STOPPED. A custom four-rider, two-restaurant, three-customer run delivered all six orders.
+- Headless Edge exercised the public summary, admin login, editable form, map, order and rider details, dispatch monitor, performance, report download, fallback support, a measured nearest-rider scenario, stop, mobile layout and Manual Demo. Five riders, three restaurants and two customers generated eight orders. All eight were delivered. Ten map layers were observed in the first browser check. The 390 px viewport had no horizontal document overflow. External basemap tiles were blocked.
+- The first late-acceptance demonstration detected that the API could expire an offer without the worker's TIMED_OUT evidence. The fix writes that record inside the existing expiry transaction. The targeted rerun confirmed 409, zero original reservations and an alternate offer. The real threshold and offer tests use the configured 60 and 30 seconds.
+- Five unit tests passed. Fifteen database/Redis integration tests passed and the opt-in live model test skipped. Type checking, ESLint, Vite production build, Docker builds, API readiness, Swagger and OpenAPI checks passed. The resolved evaluator profile published only web and did not enable control endpoints. Vitest reported its existing native-loader warning.
+
+The final full Scenario Lab sequence passed all 21 cases. See [FRONTEND_STATUS.md](FRONTEND_STATUS.md) for individual outcomes. One remaining-stop ETA was 189 seconds against an independent 189-second calculation. The two-process limiter produced 12 throttled responses and recovered. The final Edge export contained eight paid and delivered orders, eight released assignments, recorded drop stops for all eight, five fresh rider records, two distinct customers, three restaurants and seven sampled SSE events. The export test found no actor JWT or signing value. The separate stop and nearest-dispatch actions also passed.
+
+## Earlier backend release evidence
+
 
 ## Actual all-moving runs
 
@@ -34,3 +69,12 @@ Production SQL joined orders, assignments and STATUS_DELIVERED events. Count 300
 ## Earlier audit context
 
 The original simulator run deliberately included eight offline actors. It delivered 294 by 120 seconds and 300 after drain with 23 expired offers. A separate stale-stream probe observed tracking_stale after about 63 seconds and zero subscribers after disconnect. These are historical measurements. Current regression runs above use all-moving mode.
+
+## Simplified simulation dashboard | 2026-12-22
+
+Edge used the isolated Nginx site on 127.0.0.1:15173, actual API, PostgreSQL, Redis and worker. External tile requests were blocked. The browser verified plotted markers, order activity, collapsed technical output, Swagger HTTP 200, the selected order answer, a separate stopped run and 390px layout.
+
+- Full browser pass with 5 riders, 3 restaurants, 2 customers, capacity 2, 8 orders and a 12-second window delivered 8/8. Dispatch p95 was 244 ms, with seven sampled stream events and zero duplicate assignments or capacity violations. All 21 scenario buttons returned Passed in sequence, including real expiry and offline waits.
+- After wording, report retention, component isolation and polling changes, the final image quick pass repeated the same workload. Eight payments, assignments, pickups, deliveries and releases were verified. Dispatch p95 was 270 ms, with seven stream events and zero duplicate assignments or capacity violations. Concurrent assignment and payment replay passed again. Support returned deterministic fallback. Live LLM access was not tested.
+- Final Edge checks rejected missing session and unauthenticated admin starts (401), foreign origin (403), unlisted scenario and 301 orders (400), another session's read/stop/ask and unrelated order (404). The cookie was HttpOnly, Strict and path-scoped. No actor JWT or known demo credential was detected in the checked traffic. The browser bundle check excluded known demo credentials and signing key variable names.
+- Backend regression passed 5 unit and 15 integration tests with one optional provider skip. Type checking, lint, Vite production build and Docker builds passed. The 200/300 workload measurements above belong to the earlier shared-runner audit.

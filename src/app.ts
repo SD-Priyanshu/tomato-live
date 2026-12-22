@@ -5,6 +5,7 @@ import pinoHttp from "pino-http";
 import swaggerUi from "swagger-ui-express";
 import { env } from "./config/env";
 import { errorHandler, notFound } from "./middleware/errors";
+import { controlRouter } from "./modules/control";
 import { authRouter, evalRouter } from "./modules/auth/router";
 import { ordersRouter } from "./modules/orders/router";
 import { paymentsRouter } from "./modules/payments/router";
@@ -170,7 +171,7 @@ app.use(pinoHttp({
     res.setHeader("X-Request-Id", requestId);
     return requestId;
   },
-  redact: ["req.headers.authorization", "req.body.password", 'req.headers["x-signature"]']
+  redact: ["req.headers.authorization", "req.headers.cookie", 'res.headers["set-cookie"]', "req.body.password", 'req.headers["x-signature"]']
 }));
 app.use("/api/payments/webhook", express.raw({ type: "application/json", limit: "64kb" }));
 app.use(express.json({ limit: "64kb" }));
@@ -191,6 +192,7 @@ app.get("/docs", (req, res, next) => {
 });
 app.use("/docs", swaggerUi.serve, swaggerUi.setup(openapi));
 
+app.use("/api/control",controlRouter);
 app.use("/api", authRouter);
 if (env.ENABLE_EVAL_HOOKS) app.use("/api", evalRouter);
 else app.use("/api/eval", notFound);

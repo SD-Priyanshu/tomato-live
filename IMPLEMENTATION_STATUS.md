@@ -2,7 +2,13 @@
 
 Updated: 2026-12-22
 
-## Completed implementation
+## Simulation dashboard
+
+Open **http://127.0.0.1:15173** on the isolated stack. In **Simulation**, set riders and orders, then click **Start Simulation**. No login is needed. **Test Scenarios** runs individual backend checks. **AI Support** answers questions about orders from the latest simulation. The header links to Swagger.
+
+Role workspaces remain in source outside the main journey. The evaluator profile keeps management actions disabled. See [FRONTEND_STATUS.md](./FRONTEND_STATUS.md) for limits and [TEST_RESULTS.md](./TEST_RESULTS.md) for measurements.
+
+## Previously verified role workspaces and backend
 
 - [x] Role-based React/TypeScript workspaces use the real API for customer, restaurant, rider, and admin data and actions.
 - [x] Rider location can be selected on the map without browser geolocation. Start/stop simulated movement posts a new location to the backend every five seconds; with an assignment, movement follows the backend's next route stop.
@@ -11,11 +17,11 @@ Updated: 2026-12-22
 - [x] `PAYMENT_WEBHOOK_SECRET` in the ignored local `.env` is configured to the evaluator-specified value. `.env.example` remains blank; do not commit `.env` or use the evaluation value in production.
 - [x] Order placement, payment, restaurant transitions, outbox/queue dispatch, offer acceptance, rider status transitions, SSE tracking, location/ETA updates, and capacity release are covered by an API-driven integration workflow.
 
-## Verification actually run
+## Earlier verification before the simulation redesign
 
 | Check | Result |
 |---|---|
-| `npm run build` | Passed after pausing the local API/worker to release the Windows Prisma engine file lock |
+| `npm run build` | Passed in a clean temporary source copy after the in-place Windows build encountered a locked Prisma DLL |
 | `npm run typecheck` | Passed |
 | `npm run lint` | Passed |
 | `npm test` | Passed 5 unit tests |
@@ -28,10 +34,6 @@ Updated: 2026-12-22
 | Local service check | API readiness and frontend HTTP 200 after restart |
 
 Headless Edge exercised two simultaneous orders through the four seeded dashboards. See TEST_RESULTS.md for measured outcomes and scope.
-
-## Demonstrate the workflow
-
-Use the step-by-step local instructions in [README.md](./README.md#demo-logins). In short: start the API and worker, place an order as the customer, complete mock payment, accept and mark it ready as the restaurant, then as the rider select a map pin near the restaurant, send it, start movement, accept the offer, confirm pickup, and complete delivery. The customer tracking view receives backend SSE and ETA updates. Browser geolocation permission is not needed.
 
 ## Known limitations and pending work
 

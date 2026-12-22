@@ -1,0 +1,31 @@
+services:
+  api:
+    environment:
+      ENABLE_CONTROL_CENTER: "true"
+      ENABLE_SIMULATION_DEMO: "true"
+      CONTROL_REPLICA: "true"
+      LLM_API_KEY: ${CONTROL_LLM_KEY:-}
+      LLM_MODEL: ${CONTROL_LLM_MODEL:-}
+      CORS_ORIGIN: "http://127.0.0.1:15173,http://localhost:15173"
+    depends_on:
+      replica:
+        condition: service_healthy
+  worker:
+    environment:
+      ENABLE_CONTROL_CENTER: "true"
+      NODE_ENV: development
+  replica:
+    build: .
+    command: ["node", "dist/src/server.js"]
+    environment:
+      NODE_ENV: development
+      JWT_SECRET: ${AUDIT_JWT_SECRET:?Supply isolated key}
+      PAYMENT_WEBHOOK_SECRET: ${PAYMENT_WEBHOOK_SECRET:?Supply signing value}
+      DATABASE_URL: postgresql://tomato:tomato@postgres:5432/tomato_live?schema=public
+      REDIS_URL: redis://redis:6379
+      PORT: 3000
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy

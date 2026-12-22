@@ -1,0 +1,274 @@
+.demo {
+  font-size: 14px;
+  color: #302723;
+  min-height: 100vh;
+  background: #faf8f6;
+}
+.demo header {
+  background: white;
+  border-bottom: 1px solid var(--line);
+}
+.demo header > div,
+.demo main {
+  width: min(1160px, 94%);
+  margin: auto;
+}
+.demo header > div,
+.demo .row,
+.demo nav,
+.demo .brand-name,
+.demo h2 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.demo header > div {
+  justify-content: space-between;
+  padding: 16px 0;
+}
+.demo .brand-name {
+  gap: 4px;
+}
+.demo .brand-mark {
+  margin-right: 6px;
+}
+.demo header a,
+.demo small,
+.demo p,
+.demo time {
+  color: #71645f;
+}
+.demo header a,
+.demo small {
+  font-size: 13px;
+}
+.demo button,
+.demo input,
+.demo select {
+  border: 1px solid #e4dedb;
+  background: white;
+  border-radius: 10px;
+  font-weight: 600;
+  padding: 10px 15px;
+  max-width: 100%;
+}
+.demo nav button {
+  border: 0;
+}
+.demo button[aria-current],
+.demo button:enabled:hover,
+.demo aside {
+  background: #fff0eb;
+  color: #ba321e;
+}
+.demo button.primary {
+  color: white;
+  background: #da3827;
+  border-color: #da3827;
+}
+.demo button.primary:enabled:hover {
+  background: #b02a18;
+}
+.demo main {
+  padding: 22px 0 55px;
+}
+.demo section,
+.demo main > details {
+  background: white;
+  border: 1px solid var(--line);
+  padding: 20px 24px;
+  border-radius: 18px;
+  min-width: 0;
+  margin-bottom: 16px;
+}
+.demo h1,
+.demo h2 {
+  font-weight: 750;
+  letter-spacing: -0.035em;
+  margin: 0 0 14px;
+}
+.demo h1 {
+  font-size: 25px;
+}
+.demo h2 {
+  font-size: 18px;
+  justify-content: space-between;
+}
+.demo h2 span {
+  font-size: 13px;
+  letter-spacing: 0;
+  color: #a63321;
+  background: #fff2ee;
+  border-radius: 20px;
+  padding: 5px 12px;
+}
+.demo .inputs,
+.demo .numbers,
+.demo .tests,
+.demo .split {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+.demo .numbers {
+  grid-template-columns: repeat(5, 1fr);
+  color: #726660;
+  font-size: 13px;
+}
+.numbers b {
+  display: block;
+  font-size: 23px;
+  color: #292321;
+}
+.demo .inputs {
+  margin-bottom: 15px;
+}
+.demo label {
+  font-size: 13px;
+  font-weight: 550;
+  display: block;
+}
+.demo input {
+  display: block;
+  width: 100%;
+  margin-top: 5px;
+  font-size: 16px;
+  padding: 8px 12px;
+}
+.demo .split {
+  grid-template-columns: 1.3fr 1fr;
+}
+.demo .tests {
+  grid-template-columns: repeat(3, 1fr);
+  margin-top: 16px;
+}
+.demo .tests section {
+  margin: 0;
+}
+.demo p {
+  line-height: 1.6;
+  margin: 6px 0 13px;
+  overflow-wrap: anywhere;
+}
+.demo .etas {
+  max-height: 70px;
+  overflow: auto;
+}
+.demo .etas p {
+  margin: 4px 0;
+}
+.demo ol {
+  max-height: 300px;
+  overflow: auto;
+  margin-top: 10px;
+}
+.demo li {
+  display: flex;
+  gap: 12px;
+  border-top: 1px solid #f1ece8;
+  padding: 10px 0;
+}
+.demo time {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.demo .cc-city {
+  height: 320px;
+  border-radius: 12px;
+  z-index: 0;
+  background-color: #f4f2ed;
+  background-image:
+    linear-gradient(#e7e5df 1px, transparent 1px), linear-gradient(90deg, #e7e5df 1px, transparent 1px);
+  background-size: 32px 32px;
+}
+.cc-key {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  margin-top: 12px;
+}
+.cc-key i {
+  display: inline-block;
+  height: 9px;
+  width: 9px;
+  border-radius: 100%;
+  margin-right: 4px;
+}
+.demo summary {
+  cursor: pointer;
+  color: #71645f;
+}
+.demo pre {
+  font-size: 12px;
+  overflow: auto;
+  max-height: 250px;
+}
+.demo .tests details {
+  margin-top: 12px;
+}
+.demo [data-state="PASS"] {
+  color: #06714b;
+}
+.demo [role="alert"],
+.demo [data-state="FAIL"] {
+  color: #ba2112;
+}
+.demo .support {
+  max-width: 690px;
+  margin: auto;
+}
+.demo select {
+  width: 100%;
+}
+.demo .support label {
+  margin: 16px 0;
+}
+.demo aside {
+  margin-top: 16px;
+  border-radius: 12px;
+  padding: 16px;
+}
+@media (max-width: 900px) {
+  .demo .inputs,
+  .demo .numbers {
+    grid-template-columns: repeat(3, 1fr);
+  }
+  .demo .split,
+  .demo .tests {
+    grid-template-columns: 1fr;
+  }
+  .demo nav {
+    order: 3;
+    width: 100%;
+    justify-content: center;
+    gap: 0;
+  }
+  .demo nav button {
+    padding: 10px 7px;
+    font-size: 13px;
+  }
+  .demo section {
+    padding: 16px;
+  }
+  .demo header a {
+    font-size: 11px;
+  }
+}
+@media (max-width: 550px) {
+  .demo .inputs,
+  .demo .numbers {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .demo .row button {
+    font-size: 13px;
+    padding: 10px;
+  }
+  .demo .brand-name {
+    font-size: 17px;
+  }
+  .demo .cc-city {
+    height: 250px;
+  }
+}

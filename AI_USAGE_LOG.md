@@ -11,3 +11,12 @@
 ## 2026-12-22
 
 Codex implemented the requested regression fixes after independent review. Work covered Docker readiness, evaluator compatibility, grounded support, dispatch, route ETA, simulator, frontend tracking and CI. Tests included five unit cases, fifteen passing integration cases, four-role Edge automation, SIGKILL recovery, two API replicas and 200/300-order runs. The live-model test was skipped because credentials were absent. The clean Windows build passed after a local Prisma DLL lock. See TEST_RESULTS.md for scope. No human approval of code quality, Git commit or remote release is implied.
+
+
+## 2026-12-22 - Dispatch Control Center
+
+Codex reviewed the supplied brief, specification and regression reports, extracted the CLI runner, implemented bounded management routes and a React/Leaflet dashboard, and exercised real HTTP workflows with Docker, PostgreSQL, Redis and headless Edge. The initial late-offer exercise identified a missing timeout record in the acceptance transaction. The correction and targeted retry passed. No public deployment, history manipulation or live model call was performed. See FRONTEND_STATUS.md and TEST_RESULTS.md for measurements, remaining limits and verification scope. No human review is asserted.
+
+## 2026-12-22 | Simulation-first interface
+
+Codex simplified navigation, isolated the legacy workspaces, added bounded local demo sessions and exercised the actual simulator through Edge. See TEST_RESULTS.md for the full and quick browser checks. AI Support used deterministic fallback.
