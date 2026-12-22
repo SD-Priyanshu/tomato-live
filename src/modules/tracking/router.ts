@@ -8,7 +8,7 @@ import { prisma } from "../../infra/db/prisma";
 import { redis } from "../../infra/redis/client";
 import { authenticate } from "../../middleware/auth";
 import { rateLimit } from "../../middleware/rate-limit";
-import { distanceKm, etaSeconds, type Point } from "../dispatch/routing";
+import { distanceKm, remainingEta, type Point } from "../dispatch/routing";
 
 export const trackingRouter = Router();
 trackingRouter.use(authenticate);
@@ -129,7 +129,8 @@ function openStream(req: Request, res: Response, next: (error?: unknown) => void
         if (snapshotOrder.status === OrderStatus.READY) {
           remaining += distanceKm(snapshotOrder.restaurant, { lat: snapshotOrder.deliveryLat, lng: snapshotOrder.deliveryLng }) + 0.083;
         }
-        eta = etaSeconds(remaining);
+        const plan = await prisma.routePlan.findUnique({ where: { riderId: snapshotOrder.assignedRiderId } });
+        eta = remainingEta(riderPoint, snapshotOrder.id, plan?.stops, remaining);
       }
     }
       const snapshot = {

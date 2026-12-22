@@ -1,0 +1,19 @@
+services:
+  postgres:
+    ports: !reset []
+  redis:
+    ports: !reset []
+  api:
+    ports: !reset []
+    environment: &evaluation
+      NODE_ENV: production
+      ENABLE_EVAL_HOOKS: "true"
+      JWT_SECRET: ${EVAL_JWT_SECRET:?Set a fresh random JWT signing key}
+      PAYMENT_WEBHOOK_SECRET: ${PAYMENT_WEBHOOK_SECRET:?Set the competition signing value}
+      CORS_ORIGIN: ${EVAL_ORIGIN:?Set the HTTPS evaluation origin}
+  worker:
+    environment: *evaluation
+  web:
+    build:
+      args:
+        VITE_ENABLE_MOCK_PAYMENTS: "false"

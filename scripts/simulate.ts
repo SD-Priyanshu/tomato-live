@@ -9,12 +9,14 @@ type ActorSet = {
 };
 type SimOrder = { id: string; total: number; delivery: { lat: number; lng: number } };
 const baseUrl = (process.env.BASE_URL ?? "http://localhost:3000").replace(/\/$/, "");
+const allMoving = process.argv.includes("--all-moving");
+const runOrders = new Set<string>();
 const seed = Number(process.env.SEED ?? 20261221);
 const targetRiders = Number(process.env.RIDERS ?? 100);
 const targetOrders = process.argv.includes("--evaluation") ? 300 : Number(process.env.ORDERS ?? 200);
 const durationSeconds = Number(process.env.DURATION_SECONDS ?? 120);
 const speed = Number(process.env.SPEED ?? 1);
-const center = { lat: 28.6139, lng: 77.209 };
+const center = { lat: Number(process.env.SIM_LAT ?? 28.6139), lng: 77.209 };
 const metrics = {
   created: 0, paid: 0, ready: 0, offered: 0, assigned: 0, delivered: 0,
   expired: null as number | null, pending: 0, errors: 0,
@@ -29,6 +31,7 @@ const random = (() => {
   };
 })();
 const orderLocations = new Map<string, SimOrder>();
+const acceptanceMs: number[] = [];
 const seenOffers = new Set<string>();
 const sseControllers = new Set<AbortController>();
 const sseTasks: Promise<void>[] = [];
@@ -89,8 +92,8 @@ async function sampleSse(orderId: string, customerToken: string): Promise<void> 
 }
 
 async function startRider(rider: ActorSet["riders"][number], index: number): Promise<void> {
-  const ignored = index % 10 === 0;
-  const offline = index % 13 === 0;
+  const ignored = !allMoving && index % 10 === 0;
+  const offline = !allMoving && index % 13 === 0;
   while (active) {
     try {
       if (!offline) {
@@ -113,7 +116,7 @@ async function startRider(rider: ActorSet["riders"][number], index: number): Pro
             try {
               await call(`/api/riders/${rider.id}/offers/${offer.offer_id}/accept`, rider.token, { method: "POST" });
               metrics.assigned++;
-              metrics.latenciesMs.push(Date.now() - started);
+              acceptanceMs.push(Date.now() - started);
               await call(`/api/orders/${order.id}/status`, rider.token, {
                 method: "POST", body: JSON.stringify({ status: "PICKED_UP" })
               });
@@ -161,6 +164,7 @@ async function createReadyOrder(actors: ActorSet, index: number): Promise<void> 
       headers: { "Idempotency-Key": key },
       body: JSON.stringify(body)
     });
+    runOrders.add(result.id);
     metrics.created++;
     const order: SimOrder = { id: result.id, total: result.total, delivery };
     orderLocations.set(order.id, order);
@@ -187,27 +191,43 @@ async function createReadyOrder(actors: ActorSet, index: number): Promise<void> 
   }
 }
 
-async function checkDatabaseInvariants() {
+async function checkDatabaseInvariants(riders: ActorSet["riders"]) {
   if (!process.env.DATABASE_URL) return { checked: false, reason: "DATABASE_URL not configured for read-only checks" };
   const db = new PrismaClient();
   try {
-    const [capacity, counters, expired] = await Promise.all([
+    const riderIds = riders.map(r => r.id);
+    const ids = [...runOrders];
+    const [capacity, counters, expired, offers, assignments, ready] = await Promise.all([
       db.$queryRaw<Array<{ count: bigint }>>`
       SELECT COUNT(*)::bigint AS count FROM riders
-      WHERE active_count + reserved_count > capacity OR active_count < 0 OR reserved_count < 0
+      WHERE id::text = ANY(${riderIds}::text[]) AND (active_count + reserved_count > capacity OR active_count < 0 OR reserved_count < 0)
       `,
       db.$queryRaw<Array<{ count: bigint }>>`
       SELECT COUNT(*)::bigint AS count FROM riders r
-      WHERE r.active_count <> (
+      WHERE r.id::text = ANY(${riderIds}::text[]) AND (r.active_count <> (
         SELECT COUNT(*) FROM assignments a WHERE a.rider_id = r.id AND a.released_at IS NULL
       ) OR r.reserved_count <> (
         SELECT COUNT(*) FROM offers o WHERE o.rider_id = r.id AND o.state = 'PENDING'
-      )
+      ))
       `,
-      db.offer.count({ where: { state: "EXPIRED" } })
+      db.offer.count({ where: { state: "EXPIRED", orderId: { in: ids } } }),
+      db.offer.findMany({ where: { orderId: { in: ids } }, orderBy: { createdAt: "asc" } }),
+      db.assignment.findMany({ where: { orderId: { in: ids } } }),
+      db.orderEvent.findMany({ where: { orderId: { in: ids }, eventType: "STATUS_READY" } })
     ]);
+    if (ready.length !== metrics.ready || assignments.length !== metrics.assigned) {
+      throw new Error("Run counts do not match PostgreSQL. Check DATABASE_URL and assignment outcomes.");
+    }
+    const latencies = ready.flatMap(event => {
+      const first = offers.find(o => o.orderId === event.orderId);
+      return first ? [first.createdAt.getTime() - event.createdAt.getTime()] : [];
+    }).sort((a,b) => a-b);
     return {
       checked: true,
+      offers_generated: offers.length,
+      dispatch_p95_ms: latencies[Math.ceil(latencies.length * .95) - 1] ?? null,
+      duplicate_assignments: assignments.length - new Set(assignments.map(a => a.orderId)).size,
+      assignments: assignments.length,
       capacity_violations: Number(capacity[0]?.count ?? 0n),
       counter_mismatches: Number(counters[0]?.count ?? 0n),
       expired_offers: expired
@@ -222,7 +242,7 @@ async function main(): Promise<void> {
   if (!Number.isInteger(targetOrders) || targetOrders < 1 || targetOrders > 1000) throw new Error("ORDERS must be 1..1000");
   if (!Number.isFinite(speed) || speed <= 0) throw new Error("SPEED must be greater than zero");
   const actors = await call<ActorSet>("/api/eval/actors", undefined, {
-    method: "POST",
+    method: "POST", headers: { "X-Include-Menu": "true" },
     body: JSON.stringify({
       riders: targetRiders, restaurants: 5, customers: 20,
       near: center, rider_capacity: 2
@@ -236,26 +256,29 @@ async function main(): Promise<void> {
     if (Date.now() < targetTime) await delay(targetTime - Date.now());
     await createReadyOrder(actors, index);
   }
+  const creationMs = Date.now() - startedAt;
   await delay((Number(process.env.OFFER_TTL_SECONDS ?? 30) + 10) * 1000 / speed);
   active = false;
   for (const controller of sseControllers) controller.abort();
   await Promise.all(riderTasks);
   await Promise.allSettled(sseTasks);
-  const invariants = await checkDatabaseInvariants();
+  const invariants = await checkDatabaseInvariants(actors.riders);
   metrics.pending = orderLocations.size;
   metrics.expired = invariants.checked && "expired_offers" in invariants ? invariants.expired_offers : null;
   const latencies = [...metrics.latenciesMs].sort((a, b) => a - b);
   const percentile = (p: number) => latencies.length ? latencies[Math.min(latencies.length - 1, Math.ceil(p * latencies.length) - 1)] : null;
   const report = {
-    seed, base_url: baseUrl, riders: targetRiders, target_orders: targetOrders,
+    all_moving: allMoving, seed, base_url: baseUrl, riders: targetRiders, target_orders: targetOrders,
+    creation_ms: creationMs,
     duration_seconds: Math.round((Date.now() - startedAt) / 1000),
-    ...metrics,
-    latency_ms: { p50: percentile(0.5), p95: percentile(0.95), p99: percentile(0.99) },
+    ...metrics, latenciesMs: undefined,
+    acceptance_p95_ms: acceptanceMs.sort((a,b) => a-b)[Math.ceil(acceptanceMs.length*.95)-1] ?? null,
+    workflow_latency_ms: { p50: percentile(0.5), p95: percentile(0.95), p99: percentile(0.99) },
     invariants
   };
   console.info(JSON.stringify(report, null, 2));
   console.info(`Summary: created=${metrics.created}, delivered=${metrics.delivered}, pending=${metrics.pending}, errors=${metrics.errors}`);
-  if (invariants.checked && (invariants.capacity_violations !== 0 || invariants.counter_mismatches !== 0)) process.exitCode = 1;
+  if (metrics.errors || metrics.ready !== targetOrders || (allMoving && metrics.delivered !== targetOrders) || (invariants.checked && (invariants.duplicate_assignments !== 0 || invariants.capacity_violations !== 0 || invariants.counter_mismatches !== 0))) process.exitCode = 1;
 }
 
 process.on("SIGINT", () => { active = false; });

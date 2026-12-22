@@ -4,7 +4,7 @@ import { env } from "../../config/env";
 import { AppError } from "../../errors/app-error";
 import { prisma } from "../../infra/db/prisma";
 import { geoKey, metadataKey, redis, seenKey } from "../../infra/redis/client";
-import { addCompatibleStops, type Point, type Stop } from "./routing";
+import { distanceKm, addCompatibleStops, type Point, type Stop } from "./routing";
 
 type DispatchOrder = {
   id: string;
@@ -18,7 +18,7 @@ type DispatchOrder = {
 async function getCandidateIds(point: Point): Promise<Array<{ id: string; distance: number }>> {
   const raw = await redis.call(
     "GEOSEARCH", geoKey, "FROMLONLAT", String(point.lng), String(point.lat),
-    "BYRADIUS", String(env.DISPATCH_MAX_RADIUS_KM), "km", "ASC", "COUNT", "200", "WITHDIST"
+    "BYRADIUS", String(env.DISPATCH_MAX_RADIUS_KM), "km", "ASC", "WITHDIST"
   );
   if (!Array.isArray(raw)) return [];
   return raw.map((entry) => {
@@ -67,6 +67,11 @@ async function routeCanAccept(riderId: string, order: DispatchOrder, current: Po
   return candidateStops !== null;
 }
 
+export function scarcityPenalty(demand: number, slots: number, ageMs: number, enabled: boolean): number {
+  if (!enabled || ageMs >= 60_000) return 0;
+  return Math.min(0.5, Math.max(0, demand - slots) * 0.1);
+}
+
 export async function dispatchOrder(orderId: string): Promise<void> {
   const order = await prisma.order.findUnique({
     where: { id: orderId },
@@ -86,52 +91,45 @@ export async function dispatchOrder(orderId: string): Promise<void> {
     select: { riderId: true }
   });
   const recentlyTried = new Set(recentAttempts.flatMap((attempt) => attempt.riderId ? [attempt.riderId] : []));
-  const nowSeconds = Date.now() / 1000;
   const radii = [...new Set([
     env.DISPATCH_RADIUS_KM,
     Math.min(5, env.DISPATCH_MAX_RADIUS_KM),
     env.DISPATCH_MAX_RADIUS_KM
   ])].sort((a, b) => a - b);
-  const eligible: Array<{ id: string; distance: number; localDemand: number; localSupply: number }> = [];
+  const ids = candidates.map(c => c.id);
+  const [pool, seen, coords, waiting] = await Promise.all([
+    prisma.rider.findMany({ where: { id: { in: ids }, availability: true } }),
+    ids.length ? redis.zmscore(seenKey, ...ids) : [],
+    ids.length ? redis.hmget(metadataKey, ...ids.flatMap(id => [id + ":lat", id + ":lng"])) : [],
+    prisma.order.findMany({
+      where: { status: "READY", assignedRiderId: null, restaurant: {
+        lat: { gte: order.restaurant.lat - 0.15, lte: order.restaurant.lat + 0.15 }
+      } }, select: { restaurant: { select: { lat: true, lng: true } } }
+    })
+  ]);
+  const nowSeconds = Date.now() / 1000;
+  const byId = new Map(pool.map(r => [r.id, r]));
+  const fresh = ids.flatMap((id, i) => {
+    const rider = byId.get(id);
+    if (!rider || !seen[i] || nowSeconds - Number(seen[i]) >= env.RIDER_OFFLINE_SECONDS ||
+        coords[2*i] == null || coords[2*i+1] == null) return [];
+    const slots = Math.min(rider.capacity, env.ENABLE_BATCHING ? 2 : 1) - rider.activeCount - rider.reservedCount;
+    return slots > 0 ? [{ id, slots, lat: Number(coords[2*i]), lng: Number(coords[2*i+1]), active: rider.activeCount }] : [];
+  });
+  const available = new Map(fresh.map(r => [r.id, r]));
+  const eligible: Array<{ id: string; distance: number; localDemand: number; localSupply: number; penalty: number }> = [];
   let fallbackEligible: typeof eligible = [];
   const visited = new Set<string>();
   for (const radius of radii) {
     const stageEligible: typeof eligible = [];
     for (const candidate of candidates.filter((item) => item.distance <= radius && !visited.has(item.id))) {
       visited.add(candidate.id);
-      const lastSeen = await redis.zscore(seenKey, candidate.id);
-      if (!lastSeen || nowSeconds - Number(lastSeen) >= env.RIDER_OFFLINE_SECONDS) continue;
-      const rider = await prisma.rider.findUnique({ where: { id: candidate.id } });
-      const assignmentLimit = Math.min(rider?.capacity ?? 0, env.ENABLE_BATCHING ? 2 : 1);
-      if (!rider || !rider.availability || rider.activeCount + rider.reservedCount >= assignmentLimit) continue;
-      const metadata = await redis.hmget(metadataKey, `${candidate.id}:lat`, `${candidate.id}:lng`);
-      const localLat = Number(metadata[0]);
-      const localLng = Number(metadata[1]);
-      if (!Number.isFinite(localLat) || !Number.isFinite(localLng)) continue;
-      const compatible = await routeCanAccept(rider.id, order, { lat: localLat, lng: localLng });
-      if (!compatible) continue;
-      const [nearbyRiders, nearbyOrders] = await Promise.all([
-        redis.call("GEOSEARCH", geoKey, "FROMLONLAT", String(localLng), String(localLat), "BYRADIUS", "2", "km", "COUNT", "20"),
-        prisma.order.count({
-          where: {
-            status: OrderStatus.READY, assignedRiderId: null,
-            restaurant: {
-              lat: { gte: localLat - 0.02, lte: localLat + 0.02 },
-              lng: { gte: localLng - 0.02, lte: localLng + 0.02 }
-            }
-          }
-        })
-      ]);
-      const ids = Array.isArray(nearbyRiders) ? nearbyRiders.map(String) : [];
-      const freeRiders = ids.length ? await prisma.rider.count({
-        where: { id: { in: ids }, availability: true, activeCount: { lt: 2 } }
-      }) : 0;
-      const localSupply = Math.max(0, freeRiders);
-      const localDemand = nearbyOrders;
-      const scarcityPenalty = env.ENABLE_SURGE && localDemand > localSupply
-        ? Math.min(0.5, (localDemand - localSupply) * 0.1)
-        : 0;
-      stageEligible.push({ id: rider.id, distance: candidate.distance + scarcityPenalty, localDemand, localSupply });
+      const rider = available.get(candidate.id);
+      if (!rider || (rider.active && !await routeCanAccept(rider.id, order, rider))) continue;
+      const localSupply = fresh.reduce((n, other) => n + (distanceKm(rider, other) <= 2 ? other.slots : 0), 0);
+      const localDemand = waiting.filter(other => distanceKm(rider, other.restaurant) <= 2).length;
+      const penalty = scarcityPenalty(localDemand, localSupply, Date.now() - order.updatedAt.getTime(), env.ENABLE_SURGE);
+      stageEligible.push({ id: rider.id, distance: candidate.distance + penalty, localDemand, localSupply, penalty });
     }
     const alternatives = stageEligible.filter((candidate) => !recentlyTried.has(candidate.id));
     if (alternatives.length) {
@@ -162,7 +160,7 @@ export async function dispatchOrder(orderId: string): Promise<void> {
         const assignmentLimit = currentRider
           ? Math.min(currentRider.capacity, env.ENABLE_BATCHING ? 2 : 1)
           : 0;
-        if (!currentRider || currentRider.activeCount + currentRider.reservedCount >= assignmentLimit) return null;
+        if (!currentRider?.availability || currentRider.activeCount + currentRider.reservedCount >= assignmentLimit) return null;
         if (await tx.offer.findFirst({ where: { orderId, state: "PENDING" } })) return null;
         const inserted = await tx.$queryRaw<Array<{ id: string }>>`
           INSERT INTO offers (id, order_id, rider_id, state, expires_at, created_at)
@@ -193,7 +191,14 @@ export async function dispatchOrder(orderId: string): Promise<void> {
         });
         return { id: offerId };
       }, { isolationLevel: "ReadCommitted" });
-      if (offer) return;
+      if (offer) {
+        await redis.set("tomato:dispatch:last", JSON.stringify({
+          order_id: orderId, rider_id: candidate.id, demand: candidate.localDemand,
+          free_slots: candidate.localSupply, penalty_km: candidate.penalty,
+          distance_km: candidate.distance - candidate.penalty, at: new Date().toISOString()
+        }), "EX", 3600).catch(() => undefined);
+        return;
+      }
     } catch (error) {
       if (!(error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002")) {
         throw error;
@@ -273,7 +278,7 @@ export async function acceptOffer(riderId: string, offerId: string) {
     const rider = await tx.rider.findUnique({ where: { id: riderId } });
     if (!order || order.status !== OrderStatus.READY || order.assignedRiderId) return { error: "closed" as const };
     const assignmentLimit = rider ? Math.min(rider.capacity, env.ENABLE_BATCHING ? 2 : 1) : 0;
-    if (!rider || rider.reservedCount < 1 || rider.activeCount + rider.reservedCount > assignmentLimit) {
+    if (!rider?.availability || rider.reservedCount < 1 || rider.activeCount + rider.reservedCount > assignmentLimit) {
       return { error: "capacity" as const };
     }
     const currentAssignments = await tx.assignment.findMany({

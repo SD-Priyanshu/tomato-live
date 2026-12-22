@@ -40,7 +40,7 @@ export function setup() {
   const response = http.post(`${API}/api/eval/actors`, JSON.stringify({
     riders: 100, restaurants: 5, customers: 20,
     near: { lat: 28.6139, lng: 77.209 }, rider_capacity: 2
-  }), { headers: { "Content-Type": "application/json" } });
+  }), { headers: { "Content-Type": "application/json", "X-Include-Menu": "true" } });
   check(response, { "evaluation actors created": (res) => res.status === 201 });
   if (response.status !== 201) throw new Error(`Actor hook failed: ${response.status} ${response.body}`);
   return JSON.parse(response.body);

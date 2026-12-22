@@ -1,7 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { addCompatibleStops, distanceKm, etaSeconds, routeDistance, type Stop } from "../../src/modules/dispatch/routing";
+import { addCompatibleStops, remainingEta, distanceKm, etaSeconds, routeDistance, type Stop } from "../../src/modules/dispatch/routing";
 
 describe("dispatch route estimates", () => {
+  it("includes preceding stops only up to the selected drop", () => {
+    const start = {lat:0,lng:0};
+    const stops: Stop[] = [
+      {lat:0.01,lng:0,type:"DROPOFF",order_id:"a"},
+      {lat:0,lng:0,type:"DROPOFF",order_id:"b"}
+    ];
+    expect(remainingEta(start,"b",stops,0)).toBe(etaSeconds(routeDistance(start,stops)));
+    expect(remainingEta(start,"a",stops,0)).toBeLessThan(remainingEta(start,"b",stops,0));
+  });
+
   it("returns zero distance for the same coordinates and zero ETA", () => {
     const point = { lat: 28.6, lng: 77.2 };
     expect(distanceKm(point, point)).toBe(0);

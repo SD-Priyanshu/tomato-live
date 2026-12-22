@@ -18,8 +18,8 @@ Updated: 2026-12-22
 | `npm run build` | Passed after pausing the local API/worker to release the Windows Prisma engine file lock |
 | `npm run typecheck` | Passed |
 | `npm run lint` | Passed |
-| `npm test` | Passed: 4 unit tests |
-| `npm run test:integration` | Passed: 10 tests against PostgreSQL and Redis with the exact evaluator webhook secret |
+| `npm test` | Passed 5 unit tests |
+| `npm run test:integration` | Passed 15 tests with one optional live-provider skip against PostgreSQL and Redis with the exact evaluator webhook secret |
 | Full API lifecycle integration | Passed: order creation, signed mock payment/replay, restaurant acceptance and READY, rider ping, asynchronous outbox/BullMQ dispatch, offer acceptance, SSE snapshot/status/location/ETA events, pickup, delivery, and zero active/reserved rider capacity |
 | Web frontend build | Passed with `VITE_ENABLE_MOCK_PAYMENTS=true` |
 | `docker compose config --quiet` | Passed |
@@ -27,7 +27,7 @@ Updated: 2026-12-22
 | Browser workflow | Passed: map pin, backend location update, five-second movement, real offer, acceptance, pickup, delivery, and capacity release |
 | Local service check | API readiness and frontend HTTP 200 after restart |
 
-The browser walkthrough completed the existing local demo order (`DD377BD3`): it is now `DELIVERED` and the rider has no active or reserved assignments. The integration test uses its isolated test database and removes its fixtures.
+Headless Edge exercised two simultaneous orders through the four seeded dashboards. See TEST_RESULTS.md for measured outcomes and scope.
 
 ## Demonstrate the workflow
 
@@ -37,9 +37,9 @@ Use the step-by-step local instructions in [README.md](./README.md#demo-logins).
 
 - Simulated rider movement advances in small straight-line steps toward route stops; it is not GPS, a road-network route, or a live traffic model. ETA is an estimate from the backend's distance model.
 - No Stripe, Razorpay, or other payment-provider integration is included or required. `/api/payments/mock` returns 404 in production; signed webhook verification remains available with the configured secret.
-- Docker images were built but the Compose stack was not started because the local API, worker, PostgreSQL, and Redis services were already running. Local API/worker operation and readiness were checked separately.
+- Development and isolated production-mode Compose stacks passed local smoke checks. The repeat evaluator workload delivered 300 orders within 96.354 seconds of the first order.
 - The API image build reported two moderate npm dependency advisories. A broader dependency/security audit is intentionally left for the requested independent Codex verification.
-- No live deployment, production secret-manager configuration, load/throughput benchmark, or external LLM provider call was performed.
+- Public hosting, production secret-manager configuration and live model access remain unverified.
 - OpenStreetMap tiles require browser internet access.
 
 Before deployment, set secrets through the hosting secret manager, enable evaluation hooks only when required, and independently review the dependency advisories and deployment configuration.

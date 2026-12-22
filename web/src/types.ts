@@ -58,6 +58,7 @@ export interface Offer {
 }
 
 export interface OpsMetrics {
+  last_dispatch: { demand: number; free_slots: number; penalty_km: number; distance_km: number } | null;
   orders_total: number;
   orders_by_status: Record<string, number>;
   online_riders: number;

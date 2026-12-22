@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
 import { apiUrl } from "./api";
-import type { Point } from "./types";
+import type { Point, OrderStatus } from "./types";
 
 export interface TrackingSnapshot {
   order_id: string;
-  status: string;
+  status: OrderStatus;
   rider_id: string | null;
   version: number;
   location: Point | null;
@@ -81,16 +81,18 @@ export function useOrderTracking(token: string, orderId: string | null) {
                 location: typeof data.lat === "number" && typeof data.lng === "number"
                   ? { lat: data.lat, lng: data.lng } : previous.location,
                 eta_seconds: data.eta_seconds ?? previous.eta_seconds,
-                status: data.status ?? previous.status,
+                updated_at: data.updated_at ?? previous.updated_at,
                 location_stale: false
               } : previous);
             } else if (message.event === "eta") {
               setSnapshot((previous) => previous ? { ...previous, eta_seconds: data.eta_seconds ?? previous.eta_seconds } : previous);
             } else if (message.event === "tracking_stale") {
-              setSnapshot((previous) => previous ? { ...previous, location_stale: true } : previous);
+              setSnapshot((previous) => previous ? { ...previous, location_stale: true, eta_seconds: null, location: null } : previous);
             } else if (message.event === "status" || message.event === "delivered") {
               setSnapshot((previous) => previous ? {
                 ...previous,
+                version: data.version ?? previous.version,
+                eta_seconds: message.event === "delivered" ? 0 : previous.eta_seconds,
                 status: data.status ?? (message.event === "delivered" ? "DELIVERED" : previous.status)
               } : previous);
             }

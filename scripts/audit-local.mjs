@@ -8,7 +8,7 @@ async function req(path,a,b,h={},port=13000){
 }
 async function main(){
 const near={lat:19.002,lng:73.001}
-const actors=await req('/eval/actors',null,{near,riders:3,restaurants:1,customers:2,rider_capacity:2})
+const actors=await req('/eval/actors',null,{near,riders:3,restaurants:1,customers:2,rider_capacity:2},{"X-Include-Menu":"true"})
 const {riders:[r,s,t],customers:[c,d],restaurants:[m]}=actors
 console.log(actors.code,Object.keys(m),Object.keys(r))
 const loc=(a,x=19,port)=>req('/riders/'+a.id+'/location',a,{lat:x,lng:73},{},port)

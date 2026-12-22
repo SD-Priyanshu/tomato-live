@@ -33,7 +33,7 @@ interface SupportReply {
 
 export function CustomerDashboard({ session, section, onNavigate }: CustomerDashboardProps) {
   const [restaurants, setRestaurants] = useState<Restaurant[]>([]);
-  const [orders, setOrders] = useState<Order[]>([]);
+  const [loadedOrders, setOrders] = useState<Order[]>([]);
   const [selectedRestaurantId, setSelectedRestaurantId] = useState("");
   const [quantities, setQuantities] = useState<Record<string, number>>({});
   const [deliveryPoint, setDeliveryPoint] = useState<Point | null>(null);
@@ -48,6 +48,9 @@ export function CustomerDashboard({ session, section, onNavigate }: CustomerDash
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const { snapshot, error: trackingError, connected } = useOrderTracking(session.token, section === "orders" ? selectedOrderId : null);
+
+  const orders = loadedOrders.map(order => snapshot && snapshot.order_id === order.id && snapshot.version >= order.version
+    ? { ...order, status: snapshot.status, version: snapshot.version } : order);
 
   const refresh = useCallback(async (quiet = false) => {
     if (!quiet) setLoading(true);
@@ -96,7 +99,7 @@ export function CustomerDashboard({ session, section, onNavigate }: CustomerDash
           delivery_location: deliveryPoint
         })
       });
-      setNotice("Order placed. Complete the mock payment to send it to the kitchen.");
+      setNotice(MOCK_PAYMENT_ENABLED ? "Order placed. Complete the mock payment to send it to the kitchen." : "Order placed. Awaiting payment confirmation.");
       setSelectedOrderId(created.id);
       setQuantities({});
       await refresh(true);

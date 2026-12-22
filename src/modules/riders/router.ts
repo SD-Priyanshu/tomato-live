@@ -8,7 +8,7 @@ import { authenticate } from "../../middleware/auth";
 import { acceptOffer } from "../dispatch/service";
 import { geoKey, metadataKey, redis, seenKey } from "../../infra/redis/client";
 import { rateLimit, RATE_LIMITS_PER_MINUTE } from "../../middleware/rate-limit";
-import { distanceKm, etaSeconds } from "../dispatch/routing";
+import { distanceKm, remainingEta } from "../dispatch/routing";
 
 const riderParams = z.object({ id: z.string().uuid() });
 const position = z.object({
@@ -83,6 +83,7 @@ ridersRouter.post("/:id/location", rateLimit(RATE_LIMITS_PER_MINUTE.riderLocatio
   );
   if (Number(result) === 0) throw new AppError(409, "STALE_LOCATION", "Older location sample was already received");
   const activeOrders = await redis.smembers(`tomato:rider-orders:${id}`);
+  const plan = activeOrders.length ? await prisma.routePlan.findUnique({ where: { riderId: id } }) : null;
   for (const orderId of activeOrders) {
     const metadata = await redis.hgetall(`tomato:order-meta:${orderId}`);
     if (!metadata.status || ["DELIVERED", "CANCELLED"].includes(metadata.status)) continue;
@@ -93,7 +94,7 @@ ridersRouter.post("/:id/location", rateLimit(RATE_LIMITS_PER_MINUTE.riderLocatio
     if (metadata.status === "READY") {
       remaining += distanceKm(destination, { lat: Number(metadata.delivery_lat), lng: Number(metadata.delivery_lng) }) + 0.083;
     }
-    const eta = etaSeconds(remaining);
+    const eta = remainingEta(point, orderId, plan?.stops, remaining);
     await redis.publish(`tomato:order:${orderId}`, JSON.stringify({
       event: "rider_location",
       order_id: orderId,

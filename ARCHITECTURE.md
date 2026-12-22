@@ -70,7 +70,7 @@ sequenceDiagram
 
 The outbox relay claims unpublished rows in a short SQL transaction and performs queue/publish I/O after releasing row locks. It marks a row published only after enqueue/publish success. If it crashes between publish and marking, the deterministic outbox job ID makes duplicate delivery safe. BullMQ retries bounded failures. The worker periodically expires overdue offers, redispatches stranded READY orders and rebuilds rider-to-order tracking mappings after restart.
 
-Candidate selection is bounded to at most 200 nearest GEO matches, checked against freshness, availability, capacity and route feasibility. Dispatch tries the configured near radius first, then expands to 5 km and the configured maximum. Attempts and timed-out riders are persisted; alternatives are preferred before retrying recently timed-out riders. No DB lock is held during Redis calls, provider calls, sleeps or queue work.
+Candidate selection reads radius-bounded GEO matches and fetches freshness, positions and rider state in bulk. Ineligible near riders cannot exhaust a fixed 200-entry shortlist. Dispatch tries the configured near radius first, then expands to 5 km and the configured maximum. Attempts and timed-out riders are persisted; alternatives are preferred before retrying recently timed-out riders. No DB lock is held during Redis calls, provider calls, sleeps or queue work.
 
 ## Location, batching, surge
 
@@ -80,13 +80,13 @@ An active rider-to-order Redis set feeds only relevant SSE channels, avoiding a 
 
 Route batching is feature-flagged and capped at two active orders per rider, regardless of higher configured capacity. A second pickup/dropoff is inserted while preserving pickup-before-dropoff order and a 1.5 km total detour cap; the first active customer's added route distance is capped to approximately five minutes at the ETA model speed. Compatibility is recalculated at acceptance while the rider row is locked. The chosen stop sequence and version are persisted and stops are removed as deliveries progress.
 
-Surge is dispatch prioritization only; it never changes customer pricing. The candidate score adds a bounded scarcity penalty when local ready demand exceeds local free rider supply. When disabled, nearest eligible rider is the baseline. This is a coarse bounding-box demand proxy, not a road-network or geospatial-cell optimizer; validate and tune using real workloads.
+Surge scoring changes only dispatch priority. For each candidate, count READY unassigned restaurants by order within 2 km and sum available slots of fresh, available candidates within 2 km. Slots are limited by the batch cap and reduced by assigned and reserved work. Each excess order adds 0.1 km up to 0.5 km. After 60 seconds since the order update the penalty is zero. No supply triggers durable retry. Admin metrics expose the last successful offer decision cached for one hour. This uses a snapshot and pairwise distances, with quadratic worst-case candidate cost.
 
 ## SSE and ETA
 
 The tracking route authenticates and checks ownership before opening a stream. It subscribes before taking a DB/Redis snapshot, buffers events during snapshot generation, deduplicates versioned status events, replays durable `order_events` after `Last-Event-ID`, sends 15-second heartbeats and closes on disconnect/shutdown. Redis Pub/Sub is lossy; clients reconnect with durable status replay and a fresh snapshot. Location updates are best-effort. Per-customer connection count is capped and slow consumers are disconnected after sustained backpressure.
 
-ETA uses Haversine distance, a 1.25 road-distance multiplier, 20 km/h baseline, and a five-minute pickup buffer. Before pickup it includes rider-to-restaurant and restaurant-to-customer distance; after pickup it uses rider-to-customer distance; without a rider the value is null. It is a transparent estimate, not navigation or a traffic prediction. Terminal tracking snapshots do not expose rider coordinates.
+ETA sums Haversine legs through the selected drop in the remaining route plan. It adds 0.083 km equivalent per pickup, applies a 1.25 road multiplier and assumes 20 km/h. With no plan it falls back to direct legs. Active pings read one SQL plan per rider. SSE snapshots, moving updates and support share remainingEta. The customer list overlays newer tracking versions. Stale events clear displayed location and ETA.
 
 ## Payment security
 
@@ -112,3 +112,5 @@ Pino HTTP logs include generated request IDs and redact authorization and webhoo
 - **Modular monolith vs microservices:** API, worker, payment, dispatch and support share one schema and deployment artifact; splitting now would add distributed transaction and operational overhead without measured need.
 - **Expected failures:** DB outages fail HTTP and queue jobs for retry; Redis outages prevent verified dispatch/location and fail critical rate controls with 503; worker restarts recover unpublished outbox and reconcile READY/expired state; provider failures use factual fallback.
 - **Production hardening still needed:** run real concurrency suites and k6 against real dependencies, verify migration on a fresh PostgreSQL instance, configure TLS/private networking/backups, inspect failed BullMQ jobs, choose connection pool sizing from benchmarks, and validate SSE timeouts on the selected host.
+
+The provider can call only empty-argument tools for an already authorized order. The second response must match one of the server-generated factual replies. Unrecognized prose falls back. The pickup delay grace is ten minutes from assignment. The worker loopback probe checks both consumers, relay progress, database and cache. Nginx resolves the API service through Docker DNS.

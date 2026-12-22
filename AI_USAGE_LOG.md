@@ -7,3 +7,7 @@
 - **Review and corrections:** The implementation was iterated against TypeScript compilation, ESLint, Prisma validation (environment-dependent), and focused unit tests. Concurrency and real database behavior still require running the integration suite against PostgreSQL and Redis.
 - **Actual checks recorded:** `npm run build` passed; `npm run lint` passed; `npm test` passed 4 routing unit tests. PostgreSQL/Redis integration tests, k6, Docker build, and a live LLM tool-call were not verified in this environment.
 - **Human review:** No human code review is recorded in this log.
+
+## 2026-12-22
+
+Codex implemented the requested regression fixes after independent review. Work covered Docker readiness, evaluator compatibility, grounded support, dispatch, route ETA, simulator, frontend tracking and CI. Tests included five unit cases, fifteen passing integration cases, four-role Edge automation, SIGKILL recovery, two API replicas and 200/300-order runs. The live-model test was skipped because credentials were absent. The clean Windows build passed after a local Prisma DLL lock. See TEST_RESULTS.md for scope. No human approval of code quality, Git commit or remote release is implied.

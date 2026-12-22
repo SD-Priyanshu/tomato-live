@@ -4,7 +4,6 @@ import express from "express";
 import pinoHttp from "pino-http";
 import swaggerUi from "swagger-ui-express";
 import { env } from "./config/env";
-import { AppError } from "./errors/app-error";
 import { errorHandler, notFound } from "./middleware/errors";
 import { authRouter, evalRouter } from "./modules/auth/router";
 import { ordersRouter } from "./modules/orders/router";
@@ -53,8 +52,9 @@ export const openapi = {
     "/api/eval/actors": {
       post: {
         summary: "Create isolated evaluation actors and fixture menu",
+        parameters: [{ name: "X-Include-Menu", in: "header", required: false, schema: { type: "boolean" } }],
         requestBody: { required: true, content: { "application/json": { schema: { type: "object", required: ["riders", "restaurants", "customers", "near", "rider_capacity"] } } } },
-        responses: { "201": { description: "Fresh actors with signed JWTs and menu item IDs" }, "404": { description: "Evaluation hook disabled" } }
+        responses: { "201": { description: "Fresh id/token pairs, rider capacity and optional menu_items" }, "404": { description: "Evaluation hook disabled" } }
       }
     },
     "/api/orders": {
@@ -170,7 +170,7 @@ app.use(pinoHttp({
     res.setHeader("X-Request-Id", requestId);
     return requestId;
   },
-  redact: ["req.headers.authorization", "req.body.password"]
+  redact: ["req.headers.authorization", "req.body.password", 'req.headers["x-signature"]']
 }));
 app.use("/api/payments/webhook", express.raw({ type: "application/json", limit: "64kb" }));
 app.use(express.json({ limit: "64kb" }));
@@ -185,16 +185,15 @@ app.get("/health/ready", async (_req, res, next) => {
   }
 });
 app.get("/openapi.json", (_req, res) => res.json(openapi));
+app.get("/docs", (req, res, next) => {
+  if (req.path !== "/docs") return next();
+  res.type("html").send(swaggerUi.generateHTML(openapi).replace("<head>", '<head><base href="/docs/">'));
+});
 app.use("/docs", swaggerUi.serve, swaggerUi.setup(openapi));
 
 app.use("/api", authRouter);
-app.use("/api", (req, res, next) => {
-  if (!env.ENABLE_EVAL_HOOKS && req.path === "/eval/actors") {
-    next(new AppError(404, "NOT_FOUND", "Route not found"));
-    return;
-  }
-  next();
-}, evalRouter);
+if (env.ENABLE_EVAL_HOOKS) app.use("/api", evalRouter);
+else app.use("/api/eval", notFound);
 app.use("/api/orders", ordersRouter);
 app.use("/api", paymentsRouter);
 app.use("/api/restaurants", restaurantsRouter);

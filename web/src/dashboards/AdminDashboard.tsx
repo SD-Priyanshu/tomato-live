@@ -89,9 +89,9 @@ export function AdminDashboard({ session, section }: { session: Session; section
         <FeatureFlag label="Surge-aware dispatch" enabled={metrics?.features.surge_aware_dispatch ?? false} icon={TrendingUp} />
         <FeatureFlag label="Redis rate limits" enabled={metrics?.features.rate_limiting ?? false} icon={ShieldCheck} />
         <div className="network-pressure">
-          <span>READY / ONLINE</span>
-          <strong>{metrics ? `${metrics.ready_unassigned_orders} / ${metrics.online_riders}` : "—"}</strong>
-          <small>Network-wide signal; dispatch scoring uses local capacity.</small>
+          <span>LAST OFFER / LOCAL DEMAND AND FREE SLOTS</span>
+          <strong>{metrics?.last_dispatch ? metrics.last_dispatch.demand + " / " + metrics.last_dispatch.free_slots : "Waiting"}</strong>
+          <small>{metrics?.last_dispatch && "Distance " + metrics.last_dispatch.distance_km.toFixed(2) + " km, scarcity penalty " + metrics.last_dispatch.penalty_km.toFixed(2) + " km"}</small>
         </div>
       </div>
       <div className="ops-detail-grid">

@@ -10,6 +10,10 @@ export function notFound(_req: Request, _res: Response, next: NextFunction): voi
 export function errorHandler(error: unknown, req: Request, res: Response, next: NextFunction): void {
   void next;
   let appError = error instanceof AppError ? error : undefined;
+  if (error instanceof Error && "type" in error) {
+    if (error.type === "entity.parse.failed") appError = new AppError(400, "INVALID_JSON", "Malformed JSON");
+    if (error.type === "entity.too.large") appError = new AppError(413, "PAYLOAD_TOO_LARGE", "Payload exceeds 64 KiB");
+  }
   if (error instanceof ZodError) {
     appError = new AppError(400, "INVALID_INPUT", "Request validation failed", error.issues);
   } else if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {

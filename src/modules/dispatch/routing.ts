@@ -62,3 +62,11 @@ export function addCompatibleStops(start: Point, existing: Stop[], pickup: Stop,
 export function etaSeconds(distance: number): number {
   return Math.max(0, Math.round(distance * 1.25 / 20 * 3600));
 }
+
+export function remainingEta(start: Point, orderId: string, raw: unknown, directKm: number): number {
+  const stops = Array.isArray(raw) ? raw as Stop[] : [];
+  const end = stops.findIndex(stop => stop.type === "DROPOFF" && stop.order_id === orderId);
+  if (end < 0) return etaSeconds(directKm);
+  const legs = stops.slice(0, end + 1);
+  return etaSeconds(routeDistance(start, legs) + 0.083 * legs.filter(stop => stop.type === "PICKUP").length);
+}

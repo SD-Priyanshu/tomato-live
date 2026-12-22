@@ -76,8 +76,10 @@ evalRouter.post("/eval/actors", rateLimit(1000, 60, "evaluation"), async (req, r
     return {
       id: restaurant.id,
       token: signToken({ id: user.id, role: Role.RESTAURANT }),
-      menu_items: menuRows.filter((item) => item.restaurantId === restaurant.id)
-        .map((item) => ({ id: item.id, name: item.name, price_minor: item.priceMinor }))
+      ...(req.get("X-Include-Menu") === "true" ? {
+        menu_items: menuRows.filter((item) => item.restaurantId === restaurant.id)
+          .map((item) => ({ id: item.id, name: item.name, price_minor: item.priceMinor }))
+      } : {})
     };
   });
   res.status(201).json({ riders, restaurants, customers });

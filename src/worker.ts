@@ -40,7 +40,8 @@ const relayTimer = setInterval(async () => {
 relayTimer.unref();
 
 const heartbeatTimer = setInterval(() => {
-  void redis.set("tomato:worker:heartbeat", String(Date.now()), "EX", 20);
+  void redis.set("tomato:worker:heartbeat", String(Date.now()), "EX", 20)
+    .catch(() => console.error("Worker heartbeat unavailable"));
 }, 5_000);
 heartbeatTimer.unref();
 

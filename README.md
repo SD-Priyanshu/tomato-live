@@ -91,7 +91,7 @@ $body = '{"riders":100,"restaurants":5,"customers":20,"near":{"lat":28.6139,"lng
 Invoke-RestMethod -Method Post http://localhost:3000/api/eval/actors -ContentType 'application/json' -Body $body
 ```
 
-The response follows the required `riders`, `restaurants`, and `customers` contract. Each restaurant additionally includes `menu_items` with fixture item IDs: Tomato meal is 500 minor currency units, Paneer meal is 750. The hook accepts at most 100 riders, 20 restaurants, 100 customers, and rider capacity 10.
+The response follows the required `riders`, `restaurants`, and `customers` contract. By default restaurant rows contain only id and token. With the optional X-Include-Menu header set to true, each restaurant additionally includes `menu_items` with fixture item IDs: Tomato meal is 500 minor currency units, Paneer meal is 750. The hook accepts at most 100 riders, 20 restaurants, 100 customers, and rider capacity 10.
 
 ## API flow
 
@@ -154,3 +154,40 @@ The k6 scenario drives 100 rider virtual users and 300 order workflows over 120 
 ## Deployment
 
 The backend Docker image runs as a non-root user and can serve independent API and worker processes. The frontend is a separate static Nginx image (`web/Dockerfile`); it contains no backend credentials and proxies `/api` (including SSE), health, and API docs to the API service. `docker compose up --build` builds both images for the local demo and enables the mock-payment control in that build; the API still performs the signed webhook verification. For production, run a persistent API and worker against private managed PostgreSQL and Redis, and serve the frontend behind HTTPS. Run `npx prisma migrate deploy` as a release step, set required environment variables, set `CORS_ORIGIN` if the frontend is on a different origin, and configure ingress/proxy timeouts and buffering for SSE. `/api/payments/mock` returns 404 in production. No Stripe, Razorpay, or other payment-provider integration is included or required; the evaluator-facing signed webhook contract remains available with the configured secret. Set `ENABLE_EVAL_HOOKS=true` only for evaluation. Readiness checks database, Redis, and worker heartbeat; liveness checks only the API process. No deployment URL, paid resource, or live performance result is asserted here.
+
+## Evaluation release and local verification
+
+The default stack leaves actor creation off. Use a separate Compose project for the competition. Keep local settings in ignored .env or the host secret manager. Supply EVAL_JWT_SECRET with at least 32 fresh random characters, EVAL_ORIGIN with the HTTPS frontend origin and PAYMENT_WEBHOOK_SECRET with the value required by the brief. Use a dedicated database and Redis. Never reuse the publicly specified evaluator value for real payments.
+
+```powershell
+docker compose -p tomato-eval -f compose.yaml -f compose.eval.yaml up -d --build --wait
+```
+
+Use a Compose release supporting !reset. Only the web service publishes a port in this profile. Put the web service behind HTTPS and permit long-lived SSE requests. Set WEB_HOST_PORT to a free port. Local development supports API_HOST_PORT and WEB_HOST_PORT (defaults 3000 and 5173). The evaluator profile runs production API and worker, enables evaluator actors, disables demo payment, and proxies /api, /health, /docs and /openapi.json. Use isolated generated actors, never real accounts. The development stack and evaluation stack must have different project names and free host ports.
+
+### Support configuration
+
+Set LLM_BASE_URL=https://api.openai.com/v1, LLM_MODEL=gpt-5.4-mini and LLM_API_KEY to an authorized project API key with model access. Use server-side settings only. Restart the API after changing its environment. For explicit live integration testing set LIVE_LLM_KEY and LIVE_LLM_MODEL in the test process with an isolated test DATABASE_URL and REDIS_URL. The test skips without both values. It sends a synthetic question and order facts to the configured provider and may incur charges. Do not put credentials in code, screenshots or frontend variables.
+
+The provider selects authorized read-only tools, receives tool results and chooses a verified response. Unsupported arguments, malformed output, unknown claims and provider failures trigger deterministic fallback. Check the response mode before claiming AI success.
+
+### Regression runs
+
+Run tests only against dedicated services with migrated PostgreSQL and isolated Redis. The following commands assume BASE_URL, DATABASE_URL and PAYMENT_WEBHOOK_SECRET refer to the same isolated deployment. Set SIM_LAT to separate geographical cohorts. Use a fresh stack when measuring performance.
+
+```powershell
+npm run simulate -- --all-moving
+npm run simulate -- --evaluation --all-moving
+npm run simulate -- --evaluation
+```
+
+The first two use 100 moving riders and 200 or 300 orders. The third retains silent riders and ignored offers. DURATION_SECONDS controls injection, followed by a drain. Set it below 120 to leave time for deliveries. Workflow latency covers creation through READY. Dispatch latency uses PostgreSQL READY to first offer. Database checks require DATABASE_URL. Each run filters by newly created order and rider IDs. Workflow errors, incomplete creation, all-moving delivery shortfalls and invariant failures exit nonzero.
+
+The destructive worker test is restricted to a disposable compose.audit.yaml project named tomatofinal. Use a fresh AUDIT_JWT_SECRET in the same shell for both services and replica. It kills the QA worker and restarts it in a finally block.
+
+```powershell
+docker compose -p tomatofinal -f compose.audit.yaml up -d --build --wait
+docker compose -p tomatofinal -f compose.audit.yaml run -d --no-deps --name tomatofinal-replica -p 127.0.0.1:13001:3000 api
+$env:RUN_ISOLATED_CRASH_TEST="tomatofinal"
+node scripts/qa-recovery.mjs
+```

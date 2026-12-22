@@ -21,6 +21,7 @@ opsRouter.get("/ops/metrics", async (_req, res) => {
     prisma.order.count({ where: { status: "READY", assignedRiderId: null } })
   ]);
   res.json({
+    last_dispatch: JSON.parse(await redis.get("tomato:dispatch:last") ?? "null"),
     orders_total: orders,
     orders_by_status: Object.fromEntries(counts.map((row) => [row.status, row._count._all])),
     online_riders: Number(riders),
@@ -63,7 +64,7 @@ opsRouter.get("/ops/delays", async (_req, res) => {
       const lastSeen = await redis.zscore(seenKey, order.assignedRiderId);
       reason = !lastSeen || Date.now() / 1000 - Number(lastSeen) >= env.RIDER_OFFLINE_SECONDS
         ? "RIDER_OFFLINE"
-        : order.status === "PICKED_UP" ? "DELIVERY_IN_PROGRESS" : "PICKUP_DELAY";
+        : order.status === "PICKED_UP" ? "DELIVERY_IN_PROGRESS" : Date.now() - order.assignment.assignedAt.getTime() >= 600_000 ? "PICKUP_DELAY" : "NO_DELAY";
     }
     counts[reason] = (counts[reason] ?? 0) + 1;
   }
@@ -72,6 +73,7 @@ opsRouter.get("/ops/delays", async (_req, res) => {
 
 export async function assertReady(): Promise<void> {
   try {
+    if (redis.status !== "ready") throw new AppError(503, "REDIS_UNAVAILABLE", "Redis is unavailable");
     await prisma.$queryRaw`SELECT 1`;
     await redis.ping();
     const heartbeat = await redis.get("tomato:worker:heartbeat");

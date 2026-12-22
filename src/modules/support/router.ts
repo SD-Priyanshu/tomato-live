@@ -7,7 +7,7 @@ import { prisma } from "../../infra/db/prisma";
 import { authenticate } from "../../middleware/auth";
 import { rateLimit, RATE_LIMITS_PER_MINUTE } from "../../middleware/rate-limit";
 import { redis, metadataKey, seenKey } from "../../infra/redis/client";
-import { distanceKm, etaSeconds } from "../dispatch/routing";
+import { distanceKm, remainingEta } from "../dispatch/routing";
 
 type Facts = {
   order_id: string;
@@ -57,23 +57,24 @@ async function loadFacts(orderId: string): Promise<Facts> {
         if (order.status === OrderStatus.READY) {
           distance += distanceKm(order.restaurant, { lat: order.deliveryLat, lng: order.deliveryLng }) + 0.083;
         }
-        eta = etaSeconds(distance);
+        const plan = await prisma.routePlan.findUnique({ where: { riderId: order.assignedRiderId } });
+        eta = remainingEta(current, order.id, plan?.stops, distance);
       }
     }
   }
   if (order.status === OrderStatus.DELIVERED) eta = 0;
   let delayReason: DelayReason = "UNKNOWN";
-  if (order.paymentStatus !== PaymentStatus.PAID) delayReason = "PAYMENT_PENDING";
-  else if (Date.now() - order.createdAt.getTime() > 60 * 60_000
-    && order.status !== OrderStatus.DELIVERED && order.status !== OrderStatus.CANCELLED) delayReason = "ETA_EXCEEDED";
+  if (order.status === OrderStatus.DELIVERED || order.status === OrderStatus.CANCELLED) delayReason = "NO_DELAY";
+  else if (order.paymentStatus !== PaymentStatus.PAID) delayReason = "PAYMENT_PENDING";
+  else if (Date.now() - order.createdAt.getTime() > 60 * 60_000) delayReason = "ETA_EXCEEDED";
   else if (order.status === OrderStatus.PLACED || order.status === OrderStatus.ACCEPTED) delayReason = "RESTAURANT_PREPARING";
   else if (order.status === OrderStatus.READY && !order.assignment) {
     delayReason = order.offers.some((offer) => offer.state === "EXPIRED") ? "OFFER_TIMEOUT" : "WAITING_FOR_RIDER";
-  } else if (order.assignment && stale && order.status !== OrderStatus.DELIVERED && order.status !== OrderStatus.CANCELLED) {
+  } else if (order.assignment && stale) {
     delayReason = "RIDER_OFFLINE";
-  } else if (order.status === OrderStatus.READY) delayReason = "PICKUP_DELAY";
+  } else if (order.status === OrderStatus.READY) delayReason = order.assignment && Date.now() - order.assignment.assignedAt.getTime() >= 600_000 ? "PICKUP_DELAY" : "NO_DELAY";
   else if (order.status === OrderStatus.PICKED_UP) delayReason = "DELIVERY_IN_PROGRESS";
-  else if (order.status === OrderStatus.DELIVERED || order.status === OrderStatus.CANCELLED) delayReason = "NO_DELAY";
+
 
   return {
     order_id: order.id,
@@ -103,7 +104,7 @@ const toolDefinitions = [
   }
 }));
 
-async function callProvider(question: string, facts: Facts): Promise<void> {
+async function callProvider(question: string, facts: Facts): Promise<string> {
   if (!env.LLM_API_KEY || !env.LLM_MODEL) throw new Error("LLM provider is not configured");
   const endpoint = `${env.LLM_BASE_URL.replace(/\/$/, "")}/chat/completions`;
   const request = async (body: object) => {
@@ -111,7 +112,8 @@ async function callProvider(question: string, facts: Facts): Promise<void> {
       method: "POST",
       headers: { authorization: `Bearer ${env.LLM_API_KEY}`, "content-type": "application/json" },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(8000)
+      redirect: "error",
+      signal: AbortSignal.timeout(12000)
     });
     if (!response.ok) throw new Error(`LLM provider returned ${response.status}`);
     return z.object({
@@ -119,7 +121,7 @@ async function callProvider(question: string, facts: Facts): Promise<void> {
         message: z.object({
           content: z.string().nullable().optional(),
           tool_calls: z.array(z.object({
-            id: z.string(),
+            id: z.string(), type: z.literal("function"),
             function: z.object({ name: z.string(), arguments: z.string() })
           })).optional()
         })
@@ -128,8 +130,7 @@ async function callProvider(question: string, facts: Facts): Promise<void> {
   };
   const first = await request({
     model: env.LLM_MODEL,
-    temperature: 0,
-    max_tokens: 300,
+    max_completion_tokens: 1500,
     tool_choice: "required",
     tools: toolDefinitions,
     messages: [
@@ -142,7 +143,7 @@ async function callProvider(question: string, facts: Facts): Promise<void> {
   const allowed = new Set(["get_order_status", "get_rider_location", "get_order_eta", "classify_delay_reason"]);
   const toolMessages = calls.map((call) => {
     if (!allowed.has(call.function.name)) throw new Error("Provider requested an unsupported tool");
-    JSON.parse(call.function.arguments || "{}");
+    z.object({}).strict().parse(JSON.parse(call.function.arguments));
     const toolResult = call.function.name === "get_order_status"
       ? {
         order_id: facts.order_id, status: facts.status, payment_status: facts.payment_status,
@@ -155,26 +156,39 @@ async function callProvider(question: string, facts: Facts): Promise<void> {
           : { order_id: facts.order_id, delay_reason: facts.delay_reason, evidence: { status: facts.status, payment_status: facts.payment_status }, uncertainty: "Traffic and weather are not observed." };
     return { role: "tool", tool_call_id: call.id, content: JSON.stringify(toolResult) };
   });
-  await request({
+  const choices = [
+    answerFromFacts(facts),
+    "Estimated delivery time: " + etaText(facts) + ". " + statusText(facts),
+    reasonText(facts) + " " + statusText(facts) + " Estimated delivery time: " + etaText(facts) + "."
+  ];
+  const final = await request({
     model: env.LLM_MODEL,
-    temperature: 0,
-    max_tokens: 200,
+    max_completion_tokens: 1500,
     tool_choice: "none",
     tools: toolDefinitions,
     messages: [
-      { role: "system", content: "Summarize only the verified tool facts. Do not make claims beyond the tool result." },
+      { role: "system", content: "Choose the most relevant verified reply. Copy exactly one string verbatim without quotes or extra text: " + JSON.stringify(choices) },
       { role: "user", content: question },
       { role: "assistant", content: null, tool_calls: calls },
       ...toolMessages
     ]
   });
+  const reply = final.choices[0]!.message.content?.trim();
+  if (!reply || !choices.includes(reply)) throw new Error("Ungrounded provider reply");
+  return reply;
 }
 
+function statusText(facts: Facts): string {
+  return "Your order is " + facts.status.toLowerCase().replaceAll("_", " ") + ".";
+}
+function etaText(facts: Facts): string {
+  return facts.eta_seconds === null ? "currently unavailable" : "about " + Math.ceil(facts.eta_seconds / 60) + " minutes";
+}
+function reasonText(facts: Facts): string {
+  return facts.delay_reason === "NO_DELAY" ? "No active delay is indicated." : "Current dispatch assessment: " + facts.delay_reason.toLowerCase().replaceAll("_", " ") + ".";
+}
 function answerFromFacts(facts: Facts): string {
-  const status = facts.status.toLowerCase().replaceAll("_", " ");
-  const eta = facts.eta_seconds === null ? "not available until a rider is assigned" : `about ${Math.ceil(facts.eta_seconds / 60)} minutes`;
-  const reason = facts.delay_reason === "NO_DELAY" ? "No active delay is indicated." : `Current dispatch assessment: ${facts.delay_reason.toLowerCase().replaceAll("_", " ")}.`;
-  return `Your order is ${status}. Estimated delivery time: ${eta}. ${reason}`;
+  return statusText(facts) + " Estimated delivery time: " + etaText(facts) + ". " + reasonText(facts);
 }
 
 export const supportRouter = Router();
@@ -200,14 +214,15 @@ supportRouter.post("/support/ask", rateLimit(RATE_LIMITS_PER_MINUTE.support, 60,
   }
   const facts = await loadFacts(input.order_id);
   let mode = "fallback";
+  let answer = answerFromFacts(facts);
   try {
-    await callProvider(input.question, facts);
+    answer = await callProvider(input.question, facts);
     mode = "llm";
   } catch (error) {
     req.log?.warn({ err: error, order_id: facts.order_id }, "Grounded support provider unavailable; using verified fallback");
   }
   res.json({
-    answer: answerFromFacts(facts),
+    answer,
     order_id: facts.order_id,
     status: facts.status,
     eta_seconds: facts.eta_seconds,

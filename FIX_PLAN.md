@@ -1,23 +1,22 @@
-# Submission priorities
+# Release plan after regression
 
-## P0 - evaluator access
-1. Enable ENABLE_EVAL_HOOKS=true on the isolated evaluator deployment and set its prescribed webhook test value. Main local stack currently returns 404 for actor creation. Confirm exact actor fields and signed payment from the public URL. Keep development mock payment and demo credentials out of production.
-2. Verify public repository creation time, genuine five-day commit trail, secret history, live HTTPS URL and incognito docs/SSE. No .git here. Keep Redis and PostgreSQL private and use a unique production JWT secret. Never fabricate commits.
+## P0 - external evaluation
 
-## P1 - mandatory
-1. Configure an authorized LLM provider, model and key. Capture redacted successful tool calls, reject unrelated orders and compare the final answer to facts. Preserve grounded output and avoid classifying an immediately assigned rider as delayed.
-2. Map malformed JSON and size errors to 400/413. Add contract assertions for auth, same-status retries, actor shape, webhook replay and /docs redirect.
-3. Add automated competing acceptance, cancellation versus pickup, duplicate job and crash-recovery tests. Monitor dispatch latency, reservation counters and stale heartbeat during dependency failure.
+- Deploy the isolated evaluator profile behind public HTTPS. Confirm /docs, generated actors, signed webhook, real worker and SSE in an incognito session. Local production-mode rehearsal passed. The standard development stack deliberately leaves the hook off.
+- Check public visibility, creation time and commit distribution with the organizer rules. One local commit was visible. Preserve genuine history. Keep secrets in the deployment environment. Use the published test signing value only in evaluation.
 
-## P2 - reliability and bonus
-- Add all-moving simulator mode, per-run IDs, separate request and dispatch latency, cohort-only expiry and hard failure conditions. Preserve the offline scenario.
-- Calculate surge from fresh free slots including pending reservations. Record why the winner changed. Test flag-off, fairness and zero supply.
-- Assert pickup-before-dropoff sequence, third-order refusal, incompatible routes and remaining-stop ETA. Retain multi-instance rate-limit regression.
+## P1 - mandatory proof
 
-## P3 - frontend and documentation
-- Run browser workflows for each role, map movement, support and reconnect. Label fallback and distinguish feature flags from live decisions.
-- Document local ports and seeding, add CI frontend build and record actual AI review and verification history.
+- Configure the provider as documented in README.md. Run the opt-in integration test with a synthetic order and verify mode llm on the target deployment. The fallback and mocked model passed. Provider access remains unverified.
+- Monitor connection pools and queue lag in the hosted environment. Test loss of a running job between transaction commit and acknowledgment before claiming that specific failure mode.
 
-## Completed during audit
-Shared OpenSSL base, worker-specific probe, configurable local ports, Nginx DNS refresh and web dependency restart. No dispatch, payment or order business rules changed. See TEST_RESULTS.md for reproduction details.
+## Implemented and exercised
 
+- P0 evaluator override, private storage ports, exact default actors, opt-in menu fixtures, Swagger 200 and parser 400/413.
+- P1 scoped model tools, validated provider answer, deterministic fallback, assignment grace, transactional race tests, crash recovery and moving SSE.
+- P2 route-aware ETA, two-order capacity tests, fresh geographical supply, bounded surge penalty, admin evidence, distributed rate recovery, all-moving mode and per-run metrics.
+- P3 browser list synchronization, frontend CI build and release documentation.
+
+## Further improvements
+
+Measure high-density scoring cost beyond the tested pool. Consider time-smoothed geographical demand history and persistent decision history. Test long-running browser reconnects and hosted map tiles. Review dependency advisories before public use.
