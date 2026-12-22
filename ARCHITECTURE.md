@@ -1,0 +1,114 @@
+# Tomato Live architecture
+
+## Components
+
+```mermaid
+flowchart LR
+  Client[Customer / Restaurant / Rider] --> API[Express API]
+  API --> PG[(PostgreSQL)]
+  API --> GEO[(Redis GEO + freshness)]
+  PG --> Relay[Outbox relay]
+  Relay --> Queue[BullMQ]
+  Queue --> Worker[Dispatch / expiry worker]
+  Worker --> PG
+  Worker --> GEO
+  API --> Bus[Redis Pub/Sub]
+  Relay --> Bus
+  Bus --> SSE[SSE tracking gateway]
+  API --> Support[Read-only support orchestrator]
+  Support --> PG
+  Support --> GEO
+  Support --> LLM[Optional OpenAI-compatible provider]
+```
+
+The API and worker are separate processes from the same Node image. PostgreSQL is authoritative for actors, menu, orders, money state, offers, assignments, capacity counters, event history and the outbox. Redis is rebuildable for current rider positions, rider freshness, rider-to-order fanout, rate-limit tokens, Pub/Sub and BullMQ. Redis availability is not a substitute for SQL assignment/capacity constraints.
+
+## Order and payment lifecycle
+
+```mermaid
+stateDiagram-v2
+  [*] --> PLACED
+  PLACED --> ACCEPTED: Restaurant + PAID
+  ACCEPTED --> READY: Restaurant
+  READY --> PICKED_UP: Assigned rider
+  PICKED_UP --> DELIVERED: Assigned rider
+  PLACED --> CANCELLED: Customer
+  ACCEPTED --> CANCELLED: Restaurant/admin
+  READY --> CANCELLED: Restaurant/admin
+```
+
+Payment (`PENDING`, `PAID`, `FAILED`, `REFUND_PENDING`, `REFUNDED`) is separate. A paid cancellation requires a refund and enters `REFUND_PENDING`; no external refund processor exists. Repeated same-status requests return current state without duplicate history or counter effects. Other invalid transitions are 409.
+
+Amounts are integer minor units end-to-end. Order totals are calculated from active menu prices in PostgreSQL and immutable price snapshots are copied to `order_items`.
+
+## Data integrity and transaction rules
+
+Prisma's schema is in `prisma/schema.prisma`; `prisma/migrations/20261221000000_init/migration.sql` adds the partial indexes and checks Prisma cannot represent.
+
+- A customer-scoped unique idempotency key stores a SHA-256 hash of normalized validated input and the original response. Order, items, event, outbox, and key are committed in one transaction. A concurrent unique-key loser reads the committed response; a changed payload receives 409.
+- `offers_one_pending_per_order_idx` allows only one pending offer per order. `assignments_order_id_key` allows one assignment history row per order. The rider CHECK guarantees `active_count + reserved_count <= capacity`, with non-negative counters.
+- A pending offer increments `reserved_count` in the same PostgreSQL transaction as offer creation. Accept atomically converts one reservation to one active assignment. Expiry/revocation releases the reservation once. Delivery/cancellation releases active capacity once using `released_at`.
+- State changes lock the order row. Dispatch, accept, expiry and terminal transitions use lock order `order -> rider -> offer`; rider IDs and offer IDs are sorted when multiple rows are involved. A DB clock determines offer validity and expiry. All SQL values are parameterized.
+- Unique constraints, not process locks or Redis locks, are the final duplicate-work and capacity safeguards.
+
+## Dispatch, queues and recovery
+
+```mermaid
+sequenceDiagram
+  Restaurant->>API: READY
+  API->>PostgreSQL: status + order_event + outbox transaction
+  Relay->>PostgreSQL: claim rows with SKIP LOCKED
+  Relay->>BullMQ: deterministic outbox job ID
+  Worker->>Redis: GEOSEARCH nearby riders
+  Worker->>PostgreSQL: lock order, lock rider, reserve + pending offer
+  Worker->>PostgreSQL: persist expiry job in outbox
+  Relay->>BullMQ: delayed expiry job
+  Rider->>API: accept offer
+  API->>PostgreSQL: lock order/rider/offer, check DB-clock deadline
+  API->>PostgreSQL: assignment + counters + event + outbox
+```
+
+The outbox relay claims unpublished rows in a short SQL transaction and performs queue/publish I/O after releasing row locks. It marks a row published only after enqueue/publish success. If it crashes between publish and marking, the deterministic outbox job ID makes duplicate delivery safe. BullMQ retries bounded failures. The worker periodically expires overdue offers, redispatches stranded READY orders and rebuilds rider-to-order tracking mappings after restart.
+
+Candidate selection is bounded to at most 200 nearest GEO matches, checked against freshness, availability, capacity and route feasibility. Dispatch tries the configured near radius first, then expands to 5 km and the configured maximum. Attempts and timed-out riders are persisted; alternatives are preferred before retrying recently timed-out riders. No DB lock is held during Redis calls, provider calls, sleeps or queue work.
+
+## Location, batching, surge
+
+Redis GEO member values are rider UUIDs; coordinates are always passed longitude then latitude. A Lua script atomically rejects out-of-order client timestamps and updates GEO, last-seen sorted set and rider coordinate metadata. Server receipt time drives the 60-second default offline threshold. A 5-second cleanup Lua script rechecks and removes stale locations without removing active assignments; rider reconnection becomes eligible after the next valid ping.
+
+An active rider-to-order Redis set feeds only relevant SSE channels, avoiding a SQL write for each location ping. Active order route metadata is rebuilt from SQL on worker startup. Redis locations themselves are intentionally ephemeral; riders must ping again after Redis loss.
+
+Route batching is feature-flagged and capped at two active orders per rider, regardless of higher configured capacity. A second pickup/dropoff is inserted while preserving pickup-before-dropoff order and a 1.5 km total detour cap; the first active customer's added route distance is capped to approximately five minutes at the ETA model speed. Compatibility is recalculated at acceptance while the rider row is locked. The chosen stop sequence and version are persisted and stops are removed as deliveries progress.
+
+Surge is dispatch prioritization only; it never changes customer pricing. The candidate score adds a bounded scarcity penalty when local ready demand exceeds local free rider supply. When disabled, nearest eligible rider is the baseline. This is a coarse bounding-box demand proxy, not a road-network or geospatial-cell optimizer; validate and tune using real workloads.
+
+## SSE and ETA
+
+The tracking route authenticates and checks ownership before opening a stream. It subscribes before taking a DB/Redis snapshot, buffers events during snapshot generation, deduplicates versioned status events, replays durable `order_events` after `Last-Event-ID`, sends 15-second heartbeats and closes on disconnect/shutdown. Redis Pub/Sub is lossy; clients reconnect with durable status replay and a fresh snapshot. Location updates are best-effort. Per-customer connection count is capped and slow consumers are disconnected after sustained backpressure.
+
+ETA uses Haversine distance, a 1.25 road-distance multiplier, 20 km/h baseline, and a five-minute pickup buffer. Before pickup it includes rider-to-restaurant and restaurant-to-customer distance; after pickup it uses rider-to-customer distance; without a rider the value is null. It is a transparent estimate, not navigation or a traffic prediction. Terminal tracking snapshots do not expose rider coordinates.
+
+## Payment security
+
+The webhook route uses a 64 KiB route-specific raw parser before JSON parsing. It strictly parses the signature header, checks integer timestamp tolerance, computes HMAC-SHA256 over exact timestamp and raw bytes, and compares equal-length buffers with `timingSafeEqual`. Event ID, payload hash, paid-state transition, event history and outbox work are transactionally recorded. Exact event replay is acknowledged without side effects; same event ID with changed bytes is 409. A new success event for a paid order cannot credit it twice.
+
+The evaluator-specified `whsec_aiopen_r2_test` belongs in the hosting environment only. It is intentionally public/test-only, must not be used in production, and is not committed in this repository.
+
+## Grounded support
+
+Support ownership is verified before any model request. The optional OpenAI-compatible adapter is limited to four read-only functions (`get_order_status`, `get_rider_location`, `get_order_eta`, `classify_delay_reason`) bound to the already-authorized order. There is no model-controlled SQL, arbitrary order ID, or write tool. The answer's status, ETA, and reason are rendered from server-computed facts; provider failure returns the same verified facts with `mode: "fallback"`. Delay classification distinguishes observed state from inferred evidence and never invents traffic/weather.
+
+## Rate limiting and health
+
+An atomic Redis Lua token bucket is scoped per actor and route; unauthenticated login uses the request IP with proxy trust disabled. Rate-limit Redis failure returns 503. Health probes are exempt. SSE connections also have a per-customer cap. `/health/live` is process-only. `/health/ready` requires DB, Redis and a fresh worker heartbeat.
+
+Pino HTTP logs include generated request IDs and redact authorization and webhook signature headers. Admin endpoints expose aggregate order, online-rider and outbox metrics plus delay reason counts. Full Prometheus histograms, alert delivery, distributed traces and external dead-letter tooling are not included yet.
+
+## Trade-offs and limitations
+
+- **PostgreSQL vs MongoDB:** orders, money, unique constraints, row locks and multi-record capacity updates need strong transactions and relational constraints; PostgreSQL is the source of truth.
+- **SSE vs WebSockets:** tracking is mostly server-to-client; SSE has simple HTTP reconnection and `Last-Event-ID`. Redis Pub/Sub is not durable, so only status replay is guaranteed.
+- **Redis GEO vs PostGIS:** GEO supports the current bounded near-rider lookup and rapid pings without SQL writes. PostGIS becomes appropriate for richer route geometry/cell analytics.
+- **Modular monolith vs microservices:** API, worker, payment, dispatch and support share one schema and deployment artifact; splitting now would add distributed transaction and operational overhead without measured need.
+- **Expected failures:** DB outages fail HTTP and queue jobs for retry; Redis outages prevent verified dispatch/location and fail critical rate controls with 503; worker restarts recover unpublished outbox and reconcile READY/expired state; provider failures use factual fallback.
+- **Production hardening still needed:** run real concurrency suites and k6 against real dependencies, verify migration on a fresh PostgreSQL instance, configure TLS/private networking/backups, inspect failed BullMQ jobs, choose connection pool sizing from benchmarks, and validate SSE timeouts on the selected host.

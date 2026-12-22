@@ -1,0 +1,107 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: tomato
+      POSTGRES_PASSWORD: tomato
+      POSTGRES_DB: tomato_live
+    ports:
+      - "127.0.0.1:15432:5432"
+    volumes:
+      - tomato-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tomato -d tomato_live"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    ports:
+      - "127.0.0.1:16379:6379"
+    volumes:
+      - tomato-redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  migrate:
+    build: .
+    command: ["npx", "prisma", "migrate", "deploy"]
+    environment:
+      DATABASE_URL: postgresql://tomato:tomato@postgres:5432/tomato_live?schema=public
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    build: .
+    command: ["node", "dist/src/server.js"]
+
+    environment:
+      NODE_ENV: development
+      DATABASE_URL: postgresql://tomato:tomato@postgres:5432/tomato_live?schema=public
+      JWT_SECRET: ${AUDIT_JWT_SECRET:?Set a temporary QA secret}
+      ENABLE_EVAL_HOOKS: "true"
+      PAYMENT_WEBHOOK_SECRET: ${PAYMENT_WEBHOOK_SECRET:?Set evaluator test secret}
+      REDIS_URL: redis://redis:6379
+      PORT: 3000
+    ports:
+      - "127.0.0.1:13000:3000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health/live').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 20s
+      timeout: 3s
+      start_period: 20s
+      retries: 3
+
+  web:
+    build:
+      context: ./web
+      args:
+        VITE_ENABLE_MOCK_PAYMENTS: "true"
+    ports:
+      - "127.0.0.1:15173:80"
+    depends_on:
+      api:
+        condition: service_healthy
+        restart: true
+
+  worker:
+    build: .
+    command: ["node", "dist/src/worker.js"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 3s
+      start_period: 20s
+      retries: 3
+
+    environment:
+      DATABASE_URL: postgresql://tomato:tomato@postgres:5432/tomato_live?schema=public
+      JWT_SECRET: ${AUDIT_JWT_SECRET:?Set a temporary QA secret}
+      ENABLE_EVAL_HOOKS: "true"
+      PAYMENT_WEBHOOK_SECRET: ${PAYMENT_WEBHOOK_SECRET:?Set evaluator test secret}
+      REDIS_URL: redis://redis:6379
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+volumes:
+  tomato-postgres:
+  tomato-redis:
+
+
+
+

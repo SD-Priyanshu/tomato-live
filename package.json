@@ -1,0 +1,63 @@
+{
+  "name": "tomato-live",
+  "version": "1.0.0",
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "dev:worker": "tsx watch src/worker.ts",
+    "build": "prisma generate && tsc -p tsconfig.json",
+    "start": "node dist/src/server.js",
+    "start:worker": "node dist/src/worker.js",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "test:integration": "vitest run --config vitest.integration.config.ts",
+    "test:race": "vitest run --config vitest.integration.config.ts -t \"serializes concurrent duplicate order creation\"",
+    "simulate": "tsx scripts/simulate.ts",
+    "payment:mock": "tsx scripts/mock-payment.ts",
+    "smoke": "tsx scripts/smoke.ts",
+    "db:migrate": "prisma migrate deploy",
+    "db:dev": "prisma migrate dev",
+    "db:seed": "tsx prisma/seed.ts"
+  },
+  "dependencies": {
+    "@prisma/client": "6.19.3",
+    "bcryptjs": "3.0.2",
+    "bullmq": "5.81.6",
+    "cors": "2.8.5",
+    "dotenv": "16.6.1",
+    "express": "5.1.0",
+    "ioredis": "5.11.1",
+    "jsonwebtoken": "9.0.2",
+    "pino": "9.9.4",
+    "pino-http": "10.5.0",
+    "prisma": "6.19.3",
+    "swagger-ui-express": "5.0.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@eslint/js": "9.35.0",
+    "@types/bcryptjs": "2.4.6",
+    "@types/cors": "2.8.19",
+    "@types/express": "5.0.3",
+    "@types/jsonwebtoken": "9.0.10",
+    "@types/node": "24.3.1",
+    "@types/supertest": "6.0.3",
+    "@types/swagger-ui-express": "4.1.8",
+    "eslint": "9.35.0",
+    "globals": "16.3.0",
+    "supertest": "7.1.4",
+    "tsx": "4.20.5",
+    "typescript": "5.9.2",
+    "typescript-eslint": "8.76.0",
+    "vitest": "5.1.2"
+  },
+  "overrides": {
+    "semver": "7.8.6",
+    "deepmerge-ts": "8.0.3",
+    "effect": "3.22.6"
+  }
+}

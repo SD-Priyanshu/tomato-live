@@ -1,0 +1,225 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  CUSTOMER
+  RESTAURANT
+  RIDER
+  ADMIN
+}
+
+enum OrderStatus {
+  PLACED
+  ACCEPTED
+  READY
+  PICKED_UP
+  DELIVERED
+  CANCELLED
+}
+
+enum PaymentStatus {
+  PENDING
+  PAID
+  FAILED
+  REFUND_PENDING
+  REFUNDED
+}
+
+enum OfferState {
+  PENDING
+  ACCEPTED
+  DECLINED
+  EXPIRED
+  REVOKED
+}
+
+model User {
+  id           String       @id @default(uuid()) @db.Uuid
+  email        String       @unique
+  passwordHash String       @map("password_hash")
+  role         Role
+  createdAt    DateTime     @default(now()) @map("created_at")
+  restaurant   Restaurant?
+  rider        Rider?
+  customerOrders Order[]    @relation("CustomerOrders")
+  idempotencyKeys IdempotencyKey[]
+  @@map("users")
+}
+
+model Restaurant {
+  id        String     @id @default(uuid()) @db.Uuid
+  ownerId   String     @unique @map("owner_id") @db.Uuid
+  lat       Float
+  lng       Float
+  name      String
+  owner     User       @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  menuItems MenuItem[]
+  orders    Order[]
+  @@map("restaurants")
+}
+
+model MenuItem {
+  id           String       @id @default(uuid()) @db.Uuid
+  restaurantId String       @map("restaurant_id") @db.Uuid
+  name         String
+  priceMinor   Int          @map("price_minor")
+  active       Boolean      @default(true)
+  restaurant   Restaurant  @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  orderItems   OrderItem[]
+  @@index([restaurantId, active])
+  @@map("menu_items")
+}
+
+model Rider {
+  id            String       @id @default(uuid()) @db.Uuid
+  userId        String       @unique @map("user_id") @db.Uuid
+  capacity      Int
+  activeCount   Int          @default(0) @map("active_count")
+  reservedCount Int          @default(0) @map("reserved_count")
+  availability  Boolean      @default(true)
+  user          User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  offers        Offer[]
+  assignments   Assignment[]
+  assignedOrders Order[]    @relation("AssignedRiderOrders")
+  dispatchAttempts DispatchAttempt[]
+  routePlan     RoutePlan?
+  @@map("riders")
+}
+
+model Order {
+  id                String       @id @default(uuid()) @db.Uuid
+  customerId        String       @map("customer_id") @db.Uuid
+  restaurantId      String       @map("restaurant_id") @db.Uuid
+  status            OrderStatus  @default(PLACED)
+  paymentStatus     PaymentStatus @default(PENDING) @map("payment_status")
+  total             Int
+  deliveryLat       Float        @map("delivery_lat")
+  deliveryLng       Float        @map("delivery_lng")
+  assignedRiderId   String?      @map("assigned_rider_id") @db.Uuid
+  version           Int          @default(1)
+  createdAt         DateTime     @default(now()) @map("created_at")
+  updatedAt         DateTime     @updatedAt @map("updated_at")
+  customer          User         @relation("CustomerOrders", fields: [customerId], references: [id])
+  restaurant        Restaurant   @relation(fields: [restaurantId], references: [id])
+  orderItems        OrderItem[]
+  offers            Offer[]
+  assignment        Assignment?
+  assignedRider    Rider?       @relation("AssignedRiderOrders", fields: [assignedRiderId], references: [id], onDelete: SetNull)
+  events            OrderEvent[]
+  dispatchAttempts DispatchAttempt[]
+  @@index([customerId, createdAt])
+  @@index([status, createdAt])
+  @@index([assignedRiderId, status])
+  @@map("orders")
+}
+
+model OrderItem {
+  id           String   @id @default(uuid()) @db.Uuid
+  orderId      String   @map("order_id") @db.Uuid
+  menuItemId   String   @map("menu_item_id") @db.Uuid
+  quantity     Int
+  priceMinor   Int      @map("price_minor")
+  order        Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  menuItem     MenuItem @relation(fields: [menuItemId], references: [id])
+  @@map("order_items")
+}
+
+model IdempotencyKey {
+  id             String   @id @default(uuid()) @db.Uuid
+  customerId     String   @map("customer_id") @db.Uuid
+  key            String
+  requestHash    String   @map("request_hash")
+  responseBody   Json     @map("response_body")
+  responseStatus Int      @map("response_status")
+  createdAt      DateTime @default(now()) @map("created_at")
+  customer       User     @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  @@unique([customerId, key])
+  @@map("idempotency_keys")
+}
+
+model Offer {
+  id        String     @id @default(uuid()) @db.Uuid
+  orderId   String     @map("order_id") @db.Uuid
+  riderId   String     @map("rider_id") @db.Uuid
+  state     OfferState @default(PENDING)
+  expiresAt DateTime   @map("expires_at")
+  createdAt DateTime   @default(now()) @map("created_at")
+  order     Order      @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  rider     Rider      @relation(fields: [riderId], references: [id], onDelete: Cascade)
+  @@index([riderId, state, expiresAt])
+  @@index([state, expiresAt])
+  @@map("offers")
+}
+
+model Assignment {
+  id         String    @id @default(uuid()) @db.Uuid
+  orderId    String    @unique @map("order_id") @db.Uuid
+  riderId    String    @map("rider_id") @db.Uuid
+  assignedAt DateTime  @default(now()) @map("assigned_at")
+  releasedAt DateTime? @map("released_at")
+  order      Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  rider      Rider     @relation(fields: [riderId], references: [id])
+  @@index([riderId, releasedAt])
+  @@map("assignments")
+}
+
+model PaymentEvent {
+  id          String   @id @default(uuid()) @db.Uuid
+  providerEventId String @unique @map("provider_event_id")
+  payloadHash String   @map("payload_hash")
+  payload     Json
+  receivedAt  DateTime @default(now()) @map("received_at")
+  result      String
+  @@map("payment_events")
+}
+
+model OrderEvent {
+  id        String   @id @default(uuid()) @db.Uuid
+  orderId   String   @map("order_id") @db.Uuid
+  version   Int
+  eventType String   @map("event_type")
+  payload   Json
+  createdAt DateTime @default(now()) @map("created_at")
+  order     Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  @@unique([orderId, version])
+  @@index([orderId, createdAt])
+  @@map("order_events")
+}
+
+model Outbox {
+  id          String    @id @default(uuid()) @db.Uuid
+  type        String
+  payload     Json
+  createdAt   DateTime  @default(now()) @map("created_at")
+  publishedAt DateTime? @map("published_at")
+  attempts    Int       @default(0)
+  @@index([publishedAt, createdAt])
+  @@map("outbox")
+}
+
+model DispatchAttempt {
+  id          String   @id @default(uuid()) @db.Uuid
+  orderId     String   @map("order_id") @db.Uuid
+  riderId     String?  @map("rider_id") @db.Uuid
+  outcome     String
+  attemptedAt DateTime @default(now()) @map("attempted_at")
+  order       Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  rider       Rider?   @relation(fields: [riderId], references: [id], onDelete: SetNull)
+  @@index([orderId, attemptedAt])
+  @@map("dispatch_attempts")
+}
+
+model RoutePlan {
+  riderId   String   @id @map("rider_id") @db.Uuid
+  version   Int      @default(1)
+  stops     Json
+  updatedAt DateTime @updatedAt @map("updated_at")
+  rider     Rider    @relation(fields: [riderId], references: [id], onDelete: Cascade)
+  @@map("route_plans")
+}

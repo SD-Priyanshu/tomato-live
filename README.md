@@ -1,0 +1,156 @@
+# Tomato Live
+
+Tomato Live is a TypeScript/Express modular-monolith backend for order creation, mock payment confirmation, restaurant state changes, concurrent rider dispatch, live rider location, SSE tracking, and grounded customer support. PostgreSQL is authoritative for orders and assignments; Redis provides rider GEO/freshness state, rate limiting, Pub/Sub, and BullMQ.
+
+## Status and URLs
+
+- API base URL: not deployed
+- OpenAPI UI: `http://localhost:3000/docs`
+- OpenAPI JSON: `http://localhost:3000/openapi.json`
+- Current verified status and environment limitations: [IMPLEMENTATION_STATUS.md](./IMPLEMENTATION_STATUS.md)
+- Architecture and invariants: [ARCHITECTURE.md](./ARCHITECTURE.md)
+- AI assistance record: [AI_USAGE_LOG.md](./AI_USAGE_LOG.md)
+
+## Local setup
+
+Requirements: Node.js 22+, npm, Docker Compose v2. Docker is optional if PostgreSQL 17 and Redis 7 are already running.
+
+```powershell
+Copy-Item .env.example .env
+# Set JWT_SECRET to a random value of at least 32 characters.
+# For local evaluator-contract testing only, set PAYMENT_WEBHOOK_SECRET=whsec_aiopen_r2_test in .env.
+npm ci
+docker compose up -d postgres redis
+npm run db:migrate
+npm run db:seed
+npm run dev
+```
+
+In another terminal:
+
+```powershell
+npm run dev:worker
+npm run smoke
+```
+
+Or run the API, worker, migration step, PostgreSQL, and Redis as containers:
+
+```powershell
+Copy-Item .env.example .env
+# Populate .env before starting the API and worker.
+docker compose up --build
+```
+
+Compose starts a one-shot, non-destructive `prisma migrate deploy` service before the API/worker, then serves the web app at `http://localhost:5173`. The API remains available at `http://localhost:3000`. PostgreSQL and Redis data use named volumes. Redis is configured with AOF and `noeviction`, required for reliable BullMQ operation.
+
+Environment values are validated at startup. `DATABASE_URL`, `REDIS_URL`, `JWT_SECRET`, and `PAYMENT_WEBHOOK_SECRET` are required. For this project's local evaluator-contract demo, set `PAYMENT_WEBHOOK_SECRET=whsec_aiopen_r2_test` in the ignored local `.env`; do not commit `.env` or copy this public evaluation value into production. `.env.example` intentionally leaves the value blank.
+
+## Frontend
+
+The React/TypeScript customer, restaurant, rider, and admin workspaces live in `web/`. They call the real API using bearer tokens stored for the current browser session. In local development, Vite proxies `/api`, health checks, and docs to the backend on port 3000.
+
+Start the backend API and worker using the Local setup steps above. In another PowerShell terminal:
+
+```powershell
+Set-Location web
+npm ci
+npm run dev
+```
+
+Open `http://localhost:5173`. The sign-in page includes the seeded demo account emails; each uses the demo password `tomato-demo-123`. The customer can browse API-backed menus, select a delivery point on the map, place an idempotent order, and use the development-only mock payment action. The frontend sends only the order ID; the server creates an HMAC-SHA256 signed event and verifies it through the same raw-body webhook verifier. No payment-provider account or client-side secret is used. On the rider dashboard, click the map near the restaurant, send the pin, then start simulated movement; every five seconds the UI posts the next position to the real rider-location API. Movement follows backend route stops after assignment. Stop it with the same control. Browser geolocation is not required. Maps use OpenStreetMap tiles and need browser internet access.
+
+Build the static frontend with `Set-Location web; npm ci; npm run build`. For a standalone static deployment, set `VITE_API_BASE_URL` at build time to the API origin and configure the API's `CORS_ORIGIN` to the frontend origin. The web server or ingress must forward `/api`, `/health`, `/docs`, and `/openapi.json` to the API. Do not buffer `/api/orders/:id/track` responses; use long-lived upstream timeouts for SSE. Alternatively, the Compose web image serves the frontend and reverse-proxies API and SSE traffic on the same origin.
+
+## Demo logins
+
+`npm run db:seed` creates local-only accounts with the same demo password, `tomato-demo-123`:
+
+| Role | Email |
+|---|---|
+| Customer | `customer@tomato.local` |
+| Restaurant | `restaurant@tomato.local` |
+| Rider | `rider@tomato.local` |
+| Admin | `admin@tomato.local` |
+
+These are demo credentials only. The seed aborts in `NODE_ENV=production`. To demonstrate an order end to end:
+
+1. Start the API and worker, then sign in as the customer. Place an order for Tomato Demo Kitchen and choose a delivery point nearby.
+2. In order history, select **Complete mock payment**. This calls the development-only API; the server signs and verifies the exact webhook event using the configured `PAYMENT_WEBHOOK_SECRET`. Repeating the action for the same order is idempotent.
+3. Sign in as the restaurant, accept the paid order, then mark it ready. Dispatch is queued through the outbox and processed asynchronously by the worker.
+4. Sign in as the rider. Click near the restaurant on the route map and select **Send location**. The map opens near the seeded restaurant coordinates. Start simulated movement to send real location API updates every five seconds. The worker creates an offer for a recently located, eligible rider; accept it before the offer expires.
+5. Confirm pickup, then complete delivery from the rider's assigned-order card. While the rider is assigned, the customer can track authenticated SSE status, location, and backend ETA updates. Stop simulated movement when finished.
+
+The local demo order and all dashboard data come from the backend. No frontend-only order, payment, dispatch, or tracking responses are used. A rider must have a recent backend location ping before dispatch can reserve an offer.
+
+## Evaluation hook and fixture menu
+
+The actor hook is disabled by default. Set `ENABLE_EVAL_HOOKS=true` for a test deployment. It creates fresh isolated actors per call and does not reset existing data:
+
+```powershell
+$body = '{"riders":100,"restaurants":5,"customers":20,"near":{"lat":28.6139,"lng":77.209},"rider_capacity":2}'
+Invoke-RestMethod -Method Post http://localhost:3000/api/eval/actors -ContentType 'application/json' -Body $body
+```
+
+The response follows the required `riders`, `restaurants`, and `customers` contract. Each restaurant additionally includes `menu_items` with fixture item IDs: Tomato meal is 500 minor currency units, Paneer meal is 750. The hook accepts at most 100 riders, 20 restaurants, 100 customers, and rider capacity 10.
+
+## API flow
+
+All protected routes use `Authorization: Bearer <token>`. Login with `POST /api/auth/login` and `{ "email": "...", "password": "..." }`. Request errors use `{ "error": { "code", "message", "request_id", "details" } }`.
+
+The frontend uses `GET /api/restaurants` for active menus and `GET /api/orders` for the authenticated actor's own orders (or admin order board). Riders can discover their own rider ID and persisted route through `GET /api/riders/me`; these additions are role-scoped and do not alter evaluator request/response contracts.
+
+1. A customer creates an order with an `Idempotency-Key` header and:
+   ```json
+   {
+     "restaurant_id": "<restaurant UUID>",
+     "items": [{ "menu_item_id": "<menu item UUID>", "quantity": 1 }],
+     "delivery_location": { "lat": 28.615, "lng": 77.211 }
+   }
+   ```
+   `total` is computed from stored menu prices and is an integer in minor currency units. Reusing the same key and payload returns the original response; changing the payload returns 409.
+2. In the local UI, the development-only mock payment route signs the exact `payment.succeeded` payload on the server and runs it through the same verifier. For an evaluator-style request, use `npm run payment:mock -- http://localhost:3000 <order-id> <amount-minor>` with `PAYMENT_WEBHOOK_SECRET` set. The signature is HMAC-SHA256 of `<unix timestamp>.<raw JSON bytes>`; header format is `X-Signature: t=<seconds>,v1=<64 hex chars>`. The secret never goes to the frontend.
+3. The owning restaurant changes status to `ACCEPTED`, then `READY`. Acceptance before payment is rejected. READY is committed with an outbox event and dispatch work is asynchronous.
+4. A rider selects a map pin and sends `POST /api/riders/:id/location`, polls `GET /api/riders/:id/offers`, then accepts a live offer at `POST /api/riders/:id/offers/:offerId/accept`. The frontend's optional simulated movement sends subsequent real location updates every five seconds. Offer deadlines are database-clock based; the default is 30 seconds. The assigned rider changes the order to `PICKED_UP`, then `DELIVERED`.
+5. The owning customer opens `GET /api/orders/:id/track` as an SSE stream. Use an HTTP fetch stream for bearer authentication (native `EventSource` cannot set Authorization). Events include a snapshot, versioned status updates, rider locations, ETA estimates, stale-location notices and delivery.
+6. `POST /api/support/ask` accepts `{ "order_id": "...", "question": "..." }`. It uses read-only, actor-scoped tools when a compatible LLM endpoint is configured; otherwise it returns a clearly labelled deterministic fallback based on order and rider records.
+
+All prices and webhook amounts use the same integer minor-unit representation. No currency conversion is performed. Cancellation of a paid order sets `REFUND_PENDING`; an external refund provider is not implemented.
+
+## Configuration and feature flags
+
+See [.env.example](./.env.example). `ENABLE_BATCHING`, `ENABLE_SURGE`, and `ENABLE_RATE_LIMIT` default to enabled. Batching allows at most two active orders per rider and caps extra route detour at 1.5 km while limiting the first customer's added distance. Surge adjusts rider scarcity scoring by a bounded amount; it never changes the customer price. Redis token buckets are actor-scoped (IP-scoped for login/unauthenticated requests) and fail with 503 if Redis is unavailable.
+
+The LLM integration expects an OpenAI-compatible `/chat/completions` endpoint configured by `LLM_BASE_URL`, `LLM_API_KEY`, and `LLM_MODEL`. Never send customer addresses or credentials to a provider. No live provider call is claimed unless its credentials are configured and the deployment is tested.
+
+## Scripts and checks
+
+```text
+npm run dev                 API development server
+npm run dev:worker           Worker development process
+npm run build                Prisma client generation + TypeScript build
+npm start                    Production API
+npm run start:worker         Production worker
+npm run lint                 ESLint
+npm run typecheck            TypeScript check
+npm test                     Unit tests
+npm run test:integration     PostgreSQL/Redis integration tests
+npm run test:race            Focused concurrent-idempotency test
+npm run simulate             HTTP end-to-end simulator
+npm run simulate -- --evaluation  300-order target simulator
+npm run payment:mock -- <url> <order-id> <amount-minor>
+npm run smoke                Health/OpenAPI/docs smoke checks
+```
+
+Run the k6 workload (after enabling evaluation actors and setting the payment secret):
+
+```powershell
+k6 run -e BASE_URL=http://localhost:3000 -e PAYMENT_WEBHOOK_SECRET=<local-secret> scripts/load-test.js
+```
+
+The k6 scenario drives 100 rider virtual users and 300 order workflows over 120 seconds. It reports API/workflow percentiles and failures; run it only against an isolated test deployment. The Node simulator supports deterministic seed, bounded actor counts, duration, and optional local read-only database invariant checks. It does not write directly to the database.
+
+`npm run test:integration` requires a migrated PostgreSQL database and Redis at `127.0.0.1`; use `DATABASE_URL` and `REDIS_URL` to override. The suite creates isolated actors and deletes its fixture data afterward.
+
+## Deployment
+
+The backend Docker image runs as a non-root user and can serve independent API and worker processes. The frontend is a separate static Nginx image (`web/Dockerfile`); it contains no backend credentials and proxies `/api` (including SSE), health, and API docs to the API service. `docker compose up --build` builds both images for the local demo and enables the mock-payment control in that build; the API still performs the signed webhook verification. For production, run a persistent API and worker against private managed PostgreSQL and Redis, and serve the frontend behind HTTPS. Run `npx prisma migrate deploy` as a release step, set required environment variables, set `CORS_ORIGIN` if the frontend is on a different origin, and configure ingress/proxy timeouts and buffering for SSE. `/api/payments/mock` returns 404 in production. No Stripe, Razorpay, or other payment-provider integration is included or required; the evaluator-facing signed webhook contract remains available with the configured secret. Set `ENABLE_EVAL_HOOKS=true` only for evaluation. Readiness checks database, Redis, and worker heartbeat; liveness checks only the API process. No deployment URL, paid resource, or live performance result is asserted here.

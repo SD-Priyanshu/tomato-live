@@ -1,0 +1,14 @@
+process.env.NODE_ENV = "test";
+process.env.PORT = "3000";
+process.env.DATABASE_URL ??= "postgresql://tomato:tomato@127.0.0.1:5432/tomato_live_test?schema=public";
+process.env.REDIS_URL ??= "redis://127.0.0.1:6379/15";
+process.env.JWT_SECRET ??= "test-secret-that-is-at-least-thirty-two-characters";
+process.env.JWT_ISSUER ??= "tomato-live";
+process.env.JWT_AUDIENCE ??= "tomato-api";
+process.env.PAYMENT_WEBHOOK_SECRET ??= "whsec_aiopen_r2_test";
+process.env.ENABLE_EVAL_HOOKS = "true";
+process.env.ENABLE_RATE_LIMIT = "false";
+process.env.OFFER_TTL_SECONDS = "1";
+process.env.RIDER_OFFLINE_SECONDS = "60";
+process.env.LLM_API_KEY = "";
+process.env.LLM_MODEL = "";
