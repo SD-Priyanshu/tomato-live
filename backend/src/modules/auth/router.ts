@@ -5,6 +5,7 @@ import { Router } from "express";
 import { z } from "zod";
 import { AppError } from "../../errors/app-error";
 import { prisma } from "../../infra/db/prisma";
+import { maxGeoLatitude } from "../../infra/redis/client";
 import { signToken } from "../../middleware/auth";
 import { rateLimit, RATE_LIMITS_PER_MINUTE } from "../../middleware/rate-limit";
 
@@ -29,7 +30,7 @@ evalRouter.post("/eval/actors", rateLimit(1000, 60, "evaluation"), async (req, r
     riders: z.number().int().min(0).max(100),
     restaurants: z.number().int().min(1).max(20),
     customers: z.number().int().min(1).max(100),
-    near: z.object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180) }),
+    near: z.object({ lat: z.number().min(-maxGeoLatitude).max(maxGeoLatitude), lng: z.number().min(-180).max(180) }),
     rider_capacity: z.number().int().min(1).max(10)
   }).parse(req.body);
   const passwordHash = await bcrypt.hash(randomUUID(), 10);
@@ -48,7 +49,7 @@ evalRouter.post("/eval/actors", rateLimit(1000, 60, "evaluation"), async (req, r
       id: restaurantId,
       ownerId,
       name: `Evaluation Restaurant ${i + 1}`,
-      lat: Math.max(-90, Math.min(90, input.near.lat + ((i % 5) - 2) * 0.001)),
+      lat: Math.max(-maxGeoLatitude, Math.min(maxGeoLatitude, input.near.lat + ((i % 5) - 2) * 0.001)),
       lng: Math.max(-180, Math.min(180, input.near.lng + ((i % 3) - 1) * 0.001))
     };
   });

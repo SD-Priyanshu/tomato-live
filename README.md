@@ -63,7 +63,7 @@ Use a separate shell for the normal development or evaluator instructions below.
 - API base URL: not deployed
 - OpenAPI UI: `http://localhost:3000/docs`
 - OpenAPI JSON: `http://localhost:3000/openapi.json`
-- Current verified status and environment limitations: [IMPLEMENTATION_STATUS.md](./IMPLEMENTATION_STATUS.md)
+- Latest local verification and release gates are in [PRE_DEPLOYMENT_AUDIT.md](./PRE_DEPLOYMENT_AUDIT.md).
 - Architecture and invariants: [ARCHITECTURE.md](./ARCHITECTURE.md)
 - AI assistance record: [AI_USAGE_LOG.md](./AI_USAGE_LOG.md)
 
@@ -86,6 +86,7 @@ In another terminal:
 
 ```powershell
 npm --prefix backend run dev:worker
+# Run the smoke check from a third terminal after readiness succeeds.
 npm --prefix backend run smoke
 ```
 
@@ -135,7 +136,7 @@ The response follows the required `riders`, `restaurants`, and `customers` contr
 
 All protected routes use `Authorization: Bearer <token>`. Login with `POST /api/auth/login` and `{ "email": "...", "password": "..." }`. Request errors use `{ "error": { "code", "message", "request_id", "details" } }`.
 
-The frontend uses `GET /api/restaurants` for active menus and `GET /api/orders` for the authenticated actor's own orders (or admin order board). Riders can discover their own rider ID and persisted route through `GET /api/riders/me`; these additions are role-scoped and do not alter evaluator request/response contracts.
+API clients can use `GET /api/restaurants` for active menus and `GET /api/orders` for the authenticated actor's own orders (or admin order board). Riders can discover their own rider ID and persisted route through `GET /api/riders/me`; these additions are role-scoped and do not alter evaluator request/response contracts.
 
 1. A customer creates an order with an `Idempotency-Key` header and:
    ```json
@@ -146,9 +147,9 @@ The frontend uses `GET /api/restaurants` for active menus and `GET /api/orders` 
    }
    ```
    `total` is computed from stored menu prices and is an integer in minor currency units. Reusing the same key and payload returns the original response; changing the payload returns 409.
-2. In the local UI, the development-only mock payment route signs the exact `payment.succeeded` payload on the server and runs it through the same verifier. For an evaluator-style request, use `npm --prefix backend run payment:mock -- http://localhost:3000 <order-id> <amount-minor>` with `PAYMENT_WEBHOOK_SECRET` set. The signature is HMAC-SHA256 of `<unix timestamp>.<raw JSON bytes>`; header format is `X-Signature: t=<seconds>,v1=<64 hex chars>`. The secret never goes to the frontend.
+2. The simulation signs a payment event server-side and posts it to the webhook. A separate customer mock route is available in development. For an evaluator-style request, use `npm --prefix backend run payment:mock -- http://localhost:3000 <order-id> <amount-minor>` with `PAYMENT_WEBHOOK_SECRET` set. The signature is HMAC-SHA256 of `<unix timestamp>.<raw JSON bytes>`; header format is `X-Signature: t=<seconds>,v1=<64 hex chars>`. The secret never goes to the frontend.
 3. The owning restaurant changes status to `ACCEPTED`, then `READY`. Acceptance before payment is rejected. READY is committed with an outbox event and dispatch work is asynchronous.
-4. A rider selects a map pin and sends `POST /api/riders/:id/location`, polls `GET /api/riders/:id/offers`, then accepts a live offer at `POST /api/riders/:id/offers/:offerId/accept`. The frontend's optional simulated movement sends subsequent real location updates every five seconds. Offer deadlines are database-clock based; the default is 30 seconds. The assigned rider changes the order to `PICKED_UP`, then `DELIVERED`.
+4. A rider client sends `POST /api/riders/:id/location`, polls `GET /api/riders/:id/offers`, then accepts a live offer at `POST /api/riders/:id/offers/:offerId/accept`. The dashboard simulator targets a five-second ping cycle. Offer deadlines are database-clock based; the default is 30 seconds. The assigned rider changes the order to `PICKED_UP`, then `DELIVERED`.
 5. The owning customer opens `GET /api/orders/:id/track` as an SSE stream. Use an HTTP fetch stream for bearer authentication (native `EventSource` cannot set Authorization). Events include a snapshot, versioned status updates, rider locations, ETA estimates, stale-location notices and delivery.
 6. `POST /api/support/ask` accepts `{ "order_id": "...", "question": "..." }`. It uses read-only, actor-scoped tools when a compatible LLM endpoint is configured; otherwise it returns a clearly labelled deterministic fallback based on order and rider records.
 
@@ -191,9 +192,11 @@ The k6 scenario drives 100 rider virtual users and 300 order workflows over 120 
 
 ## Deployment
 
-The backend Docker image runs as a non-root user and can serve independent API and worker processes. The frontend is a separate static Nginx image (`frontend/Dockerfile`); it contains no backend credentials and proxies `/api` (including SSE), health, and API docs to the API service. `docker compose up -d --build --wait` builds both images for the local demo and enables the mock-payment control in that build; the API still performs the signed webhook verification. For production, run a persistent API and worker against private managed PostgreSQL and Redis, and serve the frontend behind HTTPS. Run `npm --prefix backend run db:migrate` as a release step, set required environment variables, set `CORS_ORIGIN` if the frontend is on a different origin, and configure ingress/proxy timeouts and buffering for SSE. `/api/payments/mock` returns 404 in production. No Stripe, Razorpay, or other payment-provider integration is included or required; the evaluator-facing signed webhook contract remains available with the configured secret. Set `ENABLE_EVAL_HOOKS=true` only for evaluation. Readiness checks database, Redis, and worker heartbeat; liveness checks only the API process. No deployment URL, paid resource, or live performance result is asserted here.
+The backend Docker image runs as a non-root user and can serve independent API and worker processes. The frontend is a separate static Nginx image (`frontend/Dockerfile`); it contains no backend credentials and proxies `/api` (including SSE), health, and API docs to the API service. `docker compose up -d --build --wait` builds both images for the standard local stack; the API still performs the signed webhook verification. For production, run a persistent API and worker against private managed PostgreSQL and Redis, and serve the frontend behind HTTPS. Run `npm --prefix backend run db:migrate` as a release step, set required environment variables, set `CORS_ORIGIN` if the frontend is on a different origin, and configure ingress/proxy timeouts and buffering for SSE. `/api/payments/mock` returns 404 in production. No Stripe, Razorpay, or other payment-provider integration is included or required; the evaluator-facing signed webhook contract remains available with the configured secret. Set `ENABLE_EVAL_HOOKS=true` only for evaluation. Readiness checks database, Redis, and worker heartbeat; liveness checks only the API process. No deployment URL, paid resource, or live performance result is asserted here.
 
 ## Evaluation release and local verification
+
+The simplified dashboard is restricted to the local control profile. Use `/docs` as the evaluator landing page. A production demo session returns HTTP 403 by design. The evaluator API excludes the root development env file and uses explicit Compose settings. External inference stays off. All five long-running evaluation services restart unless stopped. Migration runs once per release.
 
 The default stack leaves actor creation off. Use a separate Compose project for the competition. Keep local settings in ignored .env or the host secret manager. Supply EVAL_JWT_SECRET with at least 32 fresh random characters, EVAL_ORIGIN with the HTTPS frontend origin and PAYMENT_WEBHOOK_SECRET with the value required by the brief. Use a dedicated database and Redis. Never reuse the publicly specified evaluator value for real payments.
 
@@ -201,7 +204,7 @@ The default stack leaves actor creation off. Use a separate Compose project for 
 docker compose -p tomato-eval -f compose.yaml -f compose.eval.yaml up -d --build --wait
 ```
 
-Use a Compose release supporting !reset. Only the web service publishes a port in this profile. Put the web service behind HTTPS and permit long-lived SSE requests. Set WEB_HOST_PORT to a free port. Local development supports API_HOST_PORT and WEB_HOST_PORT (defaults 3000 and 5173). The evaluator profile runs production API and worker, enables evaluator actors, disables demo payment, and proxies /api, /health, /docs and /openapi.json. Use isolated generated actors, never real accounts. The development stack and evaluation stack must have different project names and free host ports.
+Use a Compose release supporting !reset. Never seed the evaluator with the documented development logins. Restrict the web port to the TLS proxy and close direct access from the internet. Only the web service publishes a port in this profile. Put the web service behind HTTPS and permit long-lived SSE requests. Set WEB_HOST_PORT to a free port. Local development supports API_HOST_PORT and WEB_HOST_PORT (defaults 3000 and 5173). The evaluator profile runs production API and worker, enables evaluator actors, disables demo payment, and proxies /api, /health, /docs and /openapi.json. Use isolated generated actors, never real accounts. The development stack and evaluation stack must have different project names and free host ports.
 
 ### Support configuration
 

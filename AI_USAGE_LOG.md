@@ -20,3 +20,7 @@ Codex reviewed the supplied brief, specification and regression reports, extract
 ## 2026-12-22 | Simulation-first interface
 
 Codex simplified navigation, isolated the legacy workspaces, added bounded local demo sessions and exercised the actual simulator through Edge. See TEST_RESULTS.md for the full and quick browser checks. AI Support used deterministic fallback.
+
+## 2026-12-23 | AI Support and pre-deployment verification
+
+Codex reviewed PROBLEM_STATEMENT.md, the reorganized repository and the simplified dashboard. Earlier support work added the opt-in inference guard, worker credential isolation, grounded payment and location replies, request timeouts and offline regressions. The final audit corrected evaluator configuration inheritance, service restarts, OpenAPI path parameters and Redis GEO bounds. Local testing included two isolated Docker projects, moving-rider workloads, real browser scenarios, synthetic payments, worker interruption and recovery. See [the audit](PRE_DEPLOYMENT_AUDIT.md) for measurements and limitations. External inference remained disabled. There was no deployment, commit, push or independent human sign-off.

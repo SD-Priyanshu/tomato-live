@@ -297,6 +297,27 @@ describe("PostgreSQL and Redis integration", () => {
     expect(storedOrder.paymentStatus).toBe("PENDING");
   });
 
+  it("declares every OpenAPI path variable and rejects coordinates outside Redis GEO", async () => {
+    const spec = await request(app).get("/openapi.json").expect(200);
+    type Operation = { parameters?: unknown[] };
+    type PathItem = Operation & { get?: Operation; post?: Operation };
+    for (const [path, item] of Object.entries(spec.body.paths as Record<string, PathItem>)) {
+      for (const [, name] of path.matchAll(/\{(\w+)\}/g)) {
+        for (const op of [item.get, item.post]) {
+          if (!op) continue;
+          const params = [...(item.parameters ?? []), ...(op.parameters ?? [])];
+          expect(params).toContainEqual(expect.objectContaining({ in: "path", name, required: true }));
+        }
+      }
+    }
+    const rider = actors.riders[0]!;
+    await request(app).post("/api/riders/" + rider.id + "/location")
+      .set("Authorization", "Bearer " + rider.token).send({ lat: 90, lng: 0 }).expect(400);
+    await request(app).post("/api/eval/actors").send({
+      riders: 1, customers: 1, restaurants: 1, near: { lat: -89, lng: 0 }, rider_capacity: 2
+    }).expect(400);
+  });
+
   it("serves docs, strict actor fields and parser errors", async () => {
     await request(app).get("/docs").expect(200).expect(/swagger-ui/);
     const res = await request(app).post("/api/eval/actors").send({

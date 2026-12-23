@@ -15,6 +15,10 @@ import { supportRouter } from "./modules/support/router";
 import { assertReady, opsRouter } from "./modules/ops/router";
 import { trackingRouter } from "./modules/tracking/router";
 
+const uuidPath = (name: string) => ({
+  in: "path", name, required: true, schema: { type: "string", format: "uuid" }
+} as const);
+
 export const openapi = {
   openapi: "3.0.3",
   info: {
@@ -83,6 +87,7 @@ export const openapi = {
       get: { security: [{ bearerAuth: [] }], summary: "Get an authorized order", parameters: [{ in: "path", name: "id", required: true, schema: { type: "string", format: "uuid" } }], responses: { "200": { description: "Order" } } }
     },
     "/api/orders/{id}/status": {
+      parameters: [uuidPath("id")],
       post: {
         security: [{ bearerAuth: [] }],
         summary: "Advance order using the role-aware state machine",
@@ -90,6 +95,7 @@ export const openapi = {
       }
     },
     "/api/riders/{id}/location": {
+      parameters: [uuidPath("id")],
       post: {
         security: [{ bearerAuth: [] }],
         summary: "Ingest current rider position",
@@ -104,6 +110,7 @@ export const openapi = {
       }
     },
     "/api/riders/{id}/offers": {
+      parameters: [uuidPath("id")],
       get: {
         security: [{ bearerAuth: [] }],
         summary: "List pending unexpired offers",
@@ -111,6 +118,7 @@ export const openapi = {
       }
     },
     "/api/riders/{id}/offers/{offerId}/accept": {
+      parameters: [uuidPath("id"), uuidPath("offerId")],
       post: {
         security: [{ bearerAuth: [] }],
         summary: "Accept a live offer before its deadline",
@@ -118,6 +126,7 @@ export const openapi = {
       }
     },
     "/api/orders/{id}/track": {
+      parameters: [uuidPath("id")],
       get: {
         security: [{ bearerAuth: [] }],
         summary: "Authorized SSE order tracking stream",

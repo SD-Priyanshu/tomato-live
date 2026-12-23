@@ -6,13 +6,13 @@ import { AppError } from "../../errors/app-error";
 import { prisma } from "../../infra/db/prisma";
 import { authenticate } from "../../middleware/auth";
 import { acceptOffer } from "../dispatch/service";
-import { geoKey, metadataKey, redis, seenKey } from "../../infra/redis/client";
+import { maxGeoLatitude, geoKey, metadataKey, redis, seenKey } from "../../infra/redis/client";
 import { rateLimit, RATE_LIMITS_PER_MINUTE } from "../../middleware/rate-limit";
 import { distanceKm, remainingEta } from "../dispatch/routing";
 
 const riderParams = z.object({ id: z.string().uuid() });
 const position = z.object({
-  lat: z.number().finite().min(-90).max(90),
+  lat: z.number().finite().min(-maxGeoLatitude).max(maxGeoLatitude),
   lng: z.number().finite().min(-180).max(180),
   timestamp: z.number().int().positive().optional()
 });

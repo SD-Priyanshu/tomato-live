@@ -1,19 +1,33 @@
 services:
   postgres:
+    restart: unless-stopped
     ports: !reset []
   redis:
+    restart: unless-stopped
     ports: !reset []
   api:
+    restart: unless-stopped
     ports: !reset []
+    # Keep development credentials out of the evaluator API.
+    env_file: !reset []
     environment: &evaluation
       NODE_ENV: production
       ENABLE_EVAL_HOOKS: "true"
+      ENABLE_RATE_LIMIT: "true"
+      OFFER_TTL_SECONDS: "30"
+      RIDER_OFFLINE_SECONDS: "60"
+      ENABLE_BATCHING: "${ENABLE_BATCHING:-true}"
+      ENABLE_SURGE: "${ENABLE_SURGE:-true}"
+      DISPATCH_RADIUS_KM: "${DISPATCH_RADIUS_KM:-3}"
+      DISPATCH_MAX_RADIUS_KM: "${DISPATCH_MAX_RADIUS_KM:-10}"
       JWT_SECRET: ${EVAL_JWT_SECRET:?Set a fresh random JWT signing key}
       PAYMENT_WEBHOOK_SECRET: ${PAYMENT_WEBHOOK_SECRET:?Set the competition signing value}
       CORS_ORIGIN: ${EVAL_ORIGIN:?Set the HTTPS evaluation origin}
   worker:
+    restart: unless-stopped
     environment: *evaluation
   web:
+    restart: unless-stopped
     build:
       args:
         VITE_ENABLE_MOCK_PAYMENTS: "false"
