@@ -5,7 +5,7 @@ const { chromium } = createRequire(import.meta.url)("playwright-core");
 const browser = await chromium.launch({ channel: "msedge", headless: true });
 const root = "http://127.0.0.1:15173",
   base = root + "/api/control/demo";
-try {
+async function verify() {
   const p = await browser.newPage(),
     errors = [];
   p.setDefaultTimeout(16000);
@@ -140,9 +140,27 @@ try {
   await p.locator("pre").waitFor();
   await click("AI Support");
   await p.locator("select").selectOption({ index: 2 });
+  await p.getByLabel("Your question").fill("Has my payment cleared and where is my rider?");
+  const response = p.waitForResponse((r) => r.url() === path + "/ask");
   await click("Ask about order");
+  const support = await response;
+  assert.equal(support.status(), 200);
+  const reply = await support.json();
+  assert.equal(reply.order_id, await p.locator("select").inputValue());
+  assert.equal(reply.status, "DELIVERED");
+  assert.equal(reply.eta_seconds, 0);
+  assert.equal(reply.delay_reason, "NO_DELAY");
+  assert.match(reply.answer, /payment status: paid/i);
+  assert.match(reply.answer, /rider location is unavailable/i);
   await p.locator("aside").waitFor();
-  console.log(await p.locator("aside").innerText());
+  assert.equal(await p.locator("aside p").innerText(), reply.answer);
+  if (process.env.SUPPORT_ONLY === "1") {
+    assert.equal(reply.mode, "fallback");
+    assert.match(await p.locator("aside b").innerText(), /fallback/i);
+    assert.deepEqual(errors, []);
+    console.log("Verified fallback for simulated order", reply.order_id);
+    return;
+  }
   assert.match(await p.locator("aside").innerText(), /delivered/i);
   await click("Simulation");
   await start();
@@ -173,6 +191,9 @@ try {
   }
   assert.deepEqual(errors, []);
   console.log("Browser checks passed");
+}
+try {
+  await verify();
 } finally {
   await browser.close();
 }

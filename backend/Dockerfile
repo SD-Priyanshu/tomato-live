@@ -6,7 +6,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
 COPY prisma ./prisma
-COPY tsconfig.json ./
+COPY tsconfig.json prisma.config.ts ./
 COPY src ./src
 COPY scripts ./scripts
 COPY tests ./tests

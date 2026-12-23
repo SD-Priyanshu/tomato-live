@@ -318,8 +318,8 @@ describe("PostgreSQL and Redis integration", () => {
     const order = await createOrder();
     const ask = (i = 0) => request(app).post("/api/support/ask").set("Authorization", "Bearer " + actors.customers[i]!.token)
       .send({ order_id: order.body.id, question: "Where is my order?" });
-    const original = { LLM_API_KEY: env.LLM_API_KEY, LLM_MODEL: env.LLM_MODEL };
-    Object.assign(env, { LLM_API_KEY: "mock", LLM_MODEL: "mock" });
+    const original = { ENABLE_EXTERNAL_LLM: env.ENABLE_EXTERNAL_LLM, LLM_API_KEY: env.LLM_API_KEY, LLM_MODEL: env.LLM_MODEL };
+    Object.assign(env, { ENABLE_EXTERNAL_LLM: true, LLM_API_KEY: "mock", LLM_MODEL: "mock" });
     const response = (message: object) => Response.json({ choices: [{ message }] });
     const call = (args: string) => response({ tool_calls: [{ id: "t", type: "function", function: { name: "get_order_status", arguments: args } }] });
     const mock = vi.spyOn(globalThis, "fetch");
@@ -339,11 +339,11 @@ describe("PostgreSQL and Redis integration", () => {
     } finally { mock.mockRestore(); Object.assign(env, original); }
   });
 
-  it.skipIf(!process.env.LIVE_LLM_KEY || !process.env.LIVE_LLM_MODEL)("optional real provider", async () => {
+  it.skipIf(process.env.ALLOW_LIVE_LLM_TEST !== "true" || !process.env.LIVE_LLM_KEY || !process.env.LIVE_LLM_MODEL)("optional real provider", async () => {
     const order = await createOrder();
-    const original = { LLM_API_KEY: env.LLM_API_KEY, LLM_MODEL: env.LLM_MODEL };
+    const original = { ENABLE_EXTERNAL_LLM: env.ENABLE_EXTERNAL_LLM, LLM_API_KEY: env.LLM_API_KEY, LLM_MODEL: env.LLM_MODEL };
     try {
-      Object.assign(env, { LLM_API_KEY: process.env.LIVE_LLM_KEY, LLM_MODEL: process.env.LIVE_LLM_MODEL });
+      Object.assign(env, { ENABLE_EXTERNAL_LLM: true, LLM_API_KEY: process.env.LIVE_LLM_KEY, LLM_MODEL: process.env.LIVE_LLM_MODEL });
       const result = await request(app).post("/api/support/ask").set("Authorization", "Bearer " + actors.customers[0]!.token)
         .send({ order_id: order.body.id, question: "Where is my order?" });
       expect(result.body.mode).toBe("llm");

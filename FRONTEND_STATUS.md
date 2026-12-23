@@ -7,8 +7,8 @@ The map uses reported rider locations, restaurant coordinates and delivery desti
 ## Verified behavior
 
 - [TEST_RESULTS.md](TEST_RESULTS.md) records the repeated 200 and 300 order measurements, original CLI path, browser test and independent SQL checks.
-- Access, bounded inputs, overlap, cancellation, order scope and absence of generated JWTs in the tested control responses were checked by scripts/verify-control.mjs. Scripts do not expose Docker, shell execution or database deletion through HTTP.
-- Edge used real API traffic and five-second moving rider loops. The browser harness in scripts/verify-browser.mjs checks session isolation, UI navigation, live results and scenario verdicts. No live model key was supplied. Fallback support was observed.
+- Access, bounded inputs, overlap, cancellation, order scope and absence of generated JWTs in the tested control responses were checked by backend/scripts/verify-control.mjs. Scripts do not expose Docker, shell execution or database deletion through HTTP.
+- Edge used real API traffic and five-second moving rider loops. The browser harness in backend/scripts/verify-browser.mjs checks session isolation, UI navigation, live results and scenario verdicts. No live model key was supplied. Fallback support was observed.
 
 ## Operating limits
 
@@ -22,7 +22,7 @@ The offline and ignored-offer scenarios wait for actual deadlines. No public con
 
 ## Final Scenario Lab execution
 
-All 21 passed consecutively using scripts/verify-control.mjs. The support test checks grounding and declared mode. It does not require a paid external connection.
+All 21 passed consecutively using backend/scripts/verify-control.mjs. The support test checks grounding and declared mode. It does not require a paid external connection.
 
 | Scenario | Result | Checked behavior |
 |---|---|---|

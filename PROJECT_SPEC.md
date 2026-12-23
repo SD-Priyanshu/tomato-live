@@ -35,17 +35,21 @@ flowchart LR
 Suggested layout:
 
 ```text
-src/
-  app.ts  server.ts  worker.ts
-  config/  middleware/  errors/  observability/
-  modules/
-    auth/ actors/ orders/ payments/ riders/ dispatch/
-    tracking/ support/ ops/ eval/ health/
-  infra/ db/ queue/ outbox/ redis/
-prisma/ schema.prisma migrations/ seed.ts
-scripts/ simulate.ts mock-payment.ts smoke.ts
- tests/ unit/ integration/ concurrency/ contract/ load/
-Dockerfile  compose.yaml  .env.example
+backend/
+  src/
+    app.ts  server.ts  worker.ts
+    config/  middleware/  errors/  observability/
+    modules/
+      auth/ actors/ orders/ payments/ riders/ dispatch/
+      tracking/ support/ ops/ eval/ health/
+    infra/ db/ queue/ outbox/ redis/
+  prisma/ schema.prisma migrations/ seed.ts
+  scripts/ simulate.ts mock-payment.ts smoke.ts
+  tests/ unit/ integration/ concurrency/ contract/ load/
+  Dockerfile  package.json  package-lock.json  prisma.config.ts
+frontend/
+  src/  Dockerfile  nginx.conf  package.json  package-lock.json
+compose.yaml  .env.example
 README.md  ARCHITECTURE.md  AI_USAGE.md
 ```
 
@@ -237,7 +241,7 @@ Run lint, typecheck, unit, integration, contract and concurrency suites in CI. A
 
 ## 16. G2 — Simulator
 
-`scripts/simulate.ts` accepts BASE_URL, seed, riders (default 100), orders (default 200), duration, speed, optional 300-order evaluation mode. Use public HTTP contract, create actors with exact hook, ping each rider every 5 seconds with jitter, create orders with unique idempotency keys, send signed payment webhook, transition restaurant ACCEPTED/READY, poll offers, accept, simulate movement and pickup/delivery with legal transitions. Include some riders that ignore offers, some go offline and some duplicate requests. Subscribe to sample SSE streams and measure delivery. Use bounded concurrency, deterministic random seed, cleanup timers on exit. Do not directly mutate database to make simulator pass. Output JSON and human summary: created, paid, ready, offered, assigned, delivered, expired, pending, errors, latency and invariant checks (admin endpoint or read-only test query). Exit nonzero on invariant violation. Support local and deployed base URLs; avoid destructive reset of shared deployment.
+`backend/scripts/simulate.ts` accepts BASE_URL, seed, riders (default 100), orders (default 200), duration, speed, optional 300-order evaluation mode. Use public HTTP contract, create actors with exact hook, ping each rider every 5 seconds with jitter, create orders with unique idempotency keys, send signed payment webhook, transition restaurant ACCEPTED/READY, poll offers, accept, simulate movement and pickup/delivery with legal transitions. Include some riders that ignore offers, some go offline and some duplicate requests. Subscribe to sample SSE streams and measure delivery. Use bounded concurrency, deterministic random seed, cleanup timers on exit. Do not directly mutate database to make simulator pass. Output JSON and human summary: created, paid, ready, offered, assigned, delivered, expired, pending, errors, latency and invariant checks (admin endpoint or read-only test query). Exit nonzero on invariant violation. Support local and deployed base URLs; avoid destructive reset of shared deployment.
 
 ## 17. Observability and engineering
 

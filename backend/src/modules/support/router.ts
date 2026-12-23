@@ -160,7 +160,7 @@ async function callProvider(question: string, facts: Facts): Promise<{reply:stri
     answerFromFacts(facts),
     "Estimated delivery time: " + etaText(facts) + ". " + statusText(facts),
     reasonText(facts) + " " + statusText(facts) + " Estimated delivery time: " + etaText(facts) + "."
-  ];
+  ].map((choice) => withDetails(choice, question, facts));
   const final = await request({
     model: env.LLM_MODEL,
     max_completion_tokens: 1500,
@@ -176,6 +176,20 @@ async function callProvider(question: string, facts: Facts): Promise<{reply:stri
   const reply = final.choices[0]!.message.content?.trim();
   if (!reply || !choices.includes(reply)) throw new Error("Ungrounded provider reply");
   return {reply,tools:calls.map(call=>call.function.name)};
+}
+
+function withDetails(answer: string, question: string, facts: Facts): string {
+  if (/\b(pay|paid|payment|payments|refund|charged|charge|unpaid)\b/i.test(question)) {
+    answer += " Payment status: " + facts.payment_status.toLowerCase().replaceAll("_", " ") + ".";
+  }
+  if (/\b(location|coordinates|track|tracking|map)\b/i.test(question) ||
+      (/\b(rider|driver|courier|delivery partner)\b/i.test(question) && /\b(where|locate|position)\b/i.test(question))) {
+    const location = facts.rider_location;
+    answer += location && !location.location_stale
+      ? " Rider last seen near " + location.lat.toFixed(3) + ", " + location.lng.toFixed(3) + " at " + location.last_seen + "."
+      : " Current rider location is unavailable.";
+  }
+  return answer;
 }
 
 function statusText(facts: Facts): string {
@@ -214,15 +228,17 @@ supportRouter.post("/support/ask", rateLimit(RATE_LIMITS_PER_MINUTE.support, 60,
   }
   const facts = await loadFacts(input.order_id);
   let mode = "fallback";
-  let answer = answerFromFacts(facts);
+  let answer = withDetails(answerFromFacts(facts), input.question, facts);
   let tools:string[]=[];
-  try {
-    const result=await callProvider(input.question, facts);
-    answer=result.reply;
-    tools=result.tools;
-    mode = "llm";
-  } catch (error) {
-    req.log?.warn({ err: error, order_id: facts.order_id }, "Grounded support provider unavailable; using verified fallback");
+  if (env.ENABLE_EXTERNAL_LLM && env.LLM_API_KEY && env.LLM_MODEL) {
+    try {
+      const result = await callProvider(input.question, facts);
+      answer = result.reply;
+      tools = result.tools;
+      mode = "llm";
+    } catch {
+      req.log?.warn({ order_id: facts.order_id }, "Grounded support provider unavailable; using verified fallback");
+    }
   }
   res.json({
     answer,

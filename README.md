@@ -2,6 +2,16 @@
 
 Tomato Live is a TypeScript/Express modular-monolith backend for order creation, mock payment confirmation, restaurant state changes, concurrent rider dispatch, live rider location, SSE tracking, and grounded customer support. PostgreSQL is authoritative for orders and assignments; Redis provides rider GEO/freshness state, rate limiting, Pub/Sub, and BullMQ.
 
+## Repository layout
+
+Run the commands below from the repository root. Keep .env beside compose.yaml. The backend and Prisma CLI load it without overriding exported variables. Docker receives runtime configuration through Compose. The two image build contexts exclude the root environment files.
+
+- **backend/** contains the API, worker, Prisma schema and migrations, tests, simulator and operational scripts. Use this as the service root for Procfile deployments.
+- **frontend/** contains the React app, Vite configuration and Nginx image. The Compose service name remains web.
+- **Root** contains documentation, Compose configurations, environment files and GitHub Actions.
+
+With a configured .env, start the standard stack with `docker compose up -d --build --wait`. The demo controls require the separate local profile below, as before.
+
 ## Delivery simulation
 
 Open **http://127.0.0.1:15173** on the isolated stack. In **Simulation**, set riders and orders, then click **Start Simulation**. No login is needed. **Test Scenarios** runs individual backend checks. **AI Support** answers questions about orders from the latest simulation. The header links to Swagger.
@@ -11,7 +21,7 @@ Open **http://127.0.0.1:15173** on the isolated stack. In **Simulation**, set ri
 Use a disposable project. This stack binds the web and API services to loopback ports 15173 and 13000 and its own PostgreSQL and Redis to 15432 and 16379. Do not run another project on those ports. The API replica is internal. Use one management API per project. Keep these shell variables in a dedicated PowerShell session.
 
 ```powershell
-npm ci
+npm --prefix backend ci
 $env:COMPOSE_PROJECT_NAME = "tomatocontrol"
 $env:COMPOSE_FILE = "compose.audit.yaml;compose.control.yaml"
 $env:AUDIT_JWT_SECRET = [guid]::NewGuid().ToString("N") + [guid]::NewGuid().ToString("N")
@@ -20,12 +30,12 @@ $env:DATABASE_URL = "postgresql://tomato:tomato@127.0.0.1:15432/tomato_live"
 $env:REDIS_URL = "redis://127.0.0.1:16379"
 $env:NODE_ENV = "development"
 docker compose up -d --build --wait
-npm run db:seed
+npm --prefix backend run db:seed
 ```
 
 The API signs simulated payments internally. A random local test secret works when the simulator and receiving API share it. For official evaluation use the separate evaluator instructions below. The sandbox contains known demo logins and open actor creation. Never forward its ports publicly. Do not point it at a production database or an evaluator queue. Use `docker compose stop` from the same shell to stop the sandbox while retaining its volumes.
 
-For optional live AI use, supply CONTROL_LLM_KEY and CONTROL_LLM_MODEL to the control API environment before startup. Provider access may incur charges. Otherwise the support card explicitly reports fallback. No actor token or webhook secret is needed by the web build.
+The control API uses the same root LLM settings as the standard API. The older CONTROL_LLM_KEY and CONTROL_LLM_MODEL overrides have been removed. External inference defaults to disabled. The support card labels responses from order records as deterministic fallback.
 
 ### Running and reading a simulation
 
@@ -34,7 +44,7 @@ For optional live AI use, supply CONTROL_LLM_KEY and CONTROL_LLM_MODEL to the co
 - The 21 tests include offline riders and ignored offers. Their timeouts are real. Only one workload runs at once. Technical Details contains request paths and results.
 - Stop prevents further injection, permits in-flight operations to settle and retires only that run's actors. The report freezes before cleanup. Unfinished pre-pickup orders are cancelled via restaurant APIs. Already picked-up orders are completed via rider APIs. An incomplete or stopped run can therefore show pending orders in its saved report.
 - The demo keeps 24 reports in memory across sessions. Restarting the API clears reports. AI Support reads current order facts, which can change during cleanup.
-- Run `node scripts/verify-control.mjs` for protected API checks, a custom workload and the full scenario suite. Run `node scripts/verify-control.mjs load` separately for 200 and 300 orders. Both assume this dedicated seeded stack. The stale and timeout cases wait for real deadlines. No infrastructure controls are available through the web interface.
+- Run `node backend/scripts/verify-control.mjs` for protected API checks, a custom workload and the full scenario suite. Run `node backend/scripts/verify-control.mjs load` separately for 200 and 300 orders. Both assume this dedicated seeded stack. The stale and timeout cases wait for real deadlines. No infrastructure controls are available through the web interface.
 
 See [FRONTEND_STATUS.md](./FRONTEND_STATUS.md) for measured results and known limits.
 
@@ -43,7 +53,7 @@ For the optional desktop browser regression, install Microsoft Edge and make pla
 ```powershell
 npm install --prefix "$env:TEMP\tomato-browser" playwright-core --no-audit --no-fund
 $env:NODE_PATH = "$env:TEMP\tomato-browser\node_modules"
-node scripts/verify-browser.mjs
+node backend/scripts/verify-browser.mjs
 ```
 
 Use a separate shell for the normal development or evaluator instructions below. Do not reuse the sandbox COMPOSE_FILE, project name or database variables there.
@@ -62,29 +72,29 @@ Use a separate shell for the normal development or evaluator instructions below.
 Requirements: Node.js 22+, npm, Docker Compose v2. Docker is optional if PostgreSQL 17 and Redis 7 are already running.
 
 ```powershell
-Copy-Item .env.example .env
+if (!(Test-Path .env)) { Copy-Item .env.example .env }
 # Set JWT_SECRET to a random value of at least 32 characters.
 # For local evaluator-contract testing only, set PAYMENT_WEBHOOK_SECRET=whsec_aiopen_r2_test in .env.
-npm ci
+npm --prefix backend ci
 docker compose up -d postgres redis
-npm run db:migrate
-npm run db:seed
-npm run dev
+npm --prefix backend run db:migrate
+npm --prefix backend run db:seed
+npm --prefix backend run dev
 ```
 
 In another terminal:
 
 ```powershell
-npm run dev:worker
-npm run smoke
+npm --prefix backend run dev:worker
+npm --prefix backend run smoke
 ```
 
 Or run the API, worker, migration step, PostgreSQL, and Redis as containers:
 
 ```powershell
-Copy-Item .env.example .env
+if (!(Test-Path .env)) { Copy-Item .env.example .env }
 # Populate .env before starting the API and worker.
-docker compose up --build
+docker compose up -d --build --wait
 ```
 
 Compose starts a one-shot, non-destructive `prisma migrate deploy` service before the API/worker, then serves the web app at `http://localhost:5173`. The API remains available at `http://localhost:3000`. PostgreSQL and Redis data use named volumes. Redis is configured with AOF and `noeviction`, required for reliable BullMQ operation.
@@ -93,13 +103,13 @@ Environment values are validated at startup. `DATABASE_URL`, `REDIS_URL`, `JWT_S
 
 ## Frontend development
 
-The four role workspaces remain in web/src as reference components. The shipped entry opens Simulation. Use the isolated profile above for an interactive demo. Standalone Vite on port 5173 can preview the layout, but the demo API accepts browser mutations only from the local port 15173 origin. Rebuild the web service after edits with `docker compose up -d --build web` in the sandbox shell.
+The four role workspaces remain in frontend/src as reference components. The shipped entry opens Simulation. Use the isolated profile above for an interactive demo. Standalone Vite on port 5173 can preview the layout, but the demo API accepts browser mutations only from the local port 15173 origin. Rebuild the web service after edits with `docker compose up -d --build web` in the sandbox shell.
 
-Build the static frontend with `Set-Location web; npm ci; npm run build`. For a standalone static deployment, set `VITE_API_BASE_URL` at build time to the API origin and configure the API's `CORS_ORIGIN` to the frontend origin. The web server or ingress must forward `/api`, `/health`, `/docs`, and `/openapi.json` to the API. Do not buffer `/api/orders/:id/track` responses; use long-lived upstream timeouts for SSE. Alternatively, the Compose web image serves the frontend and reverse-proxies API and SSE traffic on the same origin.
+Build the static frontend with `npm --prefix frontend ci; npm --prefix frontend run build`. For a standalone static deployment, set `VITE_API_BASE_URL` at build time to the API origin and configure the API's `CORS_ORIGIN` to the frontend origin. The web server or ingress must forward `/api`, `/health`, `/docs`, and `/openapi.json` to the API. Do not buffer `/api/orders/:id/track` responses; use long-lived upstream timeouts for SSE. Alternatively, the Compose web image serves the frontend and reverse-proxies API and SSE traffic on the same origin.
 
 ## Demo logins
 
-`npm run db:seed` creates local-only accounts with the same demo password, `tomato-demo-123`:
+`npm --prefix backend run db:seed` creates local-only accounts with the same demo password, `tomato-demo-123`:
 
 | Role | Email |
 |---|---|
@@ -136,7 +146,7 @@ The frontend uses `GET /api/restaurants` for active menus and `GET /api/orders` 
    }
    ```
    `total` is computed from stored menu prices and is an integer in minor currency units. Reusing the same key and payload returns the original response; changing the payload returns 409.
-2. In the local UI, the development-only mock payment route signs the exact `payment.succeeded` payload on the server and runs it through the same verifier. For an evaluator-style request, use `npm run payment:mock -- http://localhost:3000 <order-id> <amount-minor>` with `PAYMENT_WEBHOOK_SECRET` set. The signature is HMAC-SHA256 of `<unix timestamp>.<raw JSON bytes>`; header format is `X-Signature: t=<seconds>,v1=<64 hex chars>`. The secret never goes to the frontend.
+2. In the local UI, the development-only mock payment route signs the exact `payment.succeeded` payload on the server and runs it through the same verifier. For an evaluator-style request, use `npm --prefix backend run payment:mock -- http://localhost:3000 <order-id> <amount-minor>` with `PAYMENT_WEBHOOK_SECRET` set. The signature is HMAC-SHA256 of `<unix timestamp>.<raw JSON bytes>`; header format is `X-Signature: t=<seconds>,v1=<64 hex chars>`. The secret never goes to the frontend.
 3. The owning restaurant changes status to `ACCEPTED`, then `READY`. Acceptance before payment is rejected. READY is committed with an outbox event and dispatch work is asynchronous.
 4. A rider selects a map pin and sends `POST /api/riders/:id/location`, polls `GET /api/riders/:id/offers`, then accepts a live offer at `POST /api/riders/:id/offers/:offerId/accept`. The frontend's optional simulated movement sends subsequent real location updates every five seconds. Offer deadlines are database-clock based; the default is 30 seconds. The assigned rider changes the order to `PICKED_UP`, then `DELIVERED`.
 5. The owning customer opens `GET /api/orders/:id/track` as an SSE stream. Use an HTTP fetch stream for bearer authentication (native `EventSource` cannot set Authorization). Events include a snapshot, versioned status updates, rider locations, ETA estimates, stale-location notices and delivery.
@@ -153,35 +163,35 @@ The LLM integration expects an OpenAI-compatible `/chat/completions` endpoint co
 ## Scripts and checks
 
 ```text
-npm run dev                 API development server
-npm run dev:worker           Worker development process
-npm run build                Prisma client generation + TypeScript build
-npm start                    Production API
-npm run start:worker         Production worker
-npm run lint                 ESLint
-npm run typecheck            TypeScript check
-npm test                     Unit tests
-npm run test:integration     PostgreSQL/Redis integration tests
-npm run test:race            Focused concurrent-idempotency test
-npm run simulate             HTTP end-to-end simulator
-npm run simulate -- --evaluation  300-order target simulator
-npm run payment:mock -- <url> <order-id> <amount-minor>
-npm run smoke                Health/OpenAPI/docs smoke checks
+npm --prefix backend run dev                 API development server
+npm --prefix backend run dev:worker           Worker development process
+npm --prefix backend run build                Prisma client generation + TypeScript build
+npm --prefix backend start                    Production API
+npm --prefix backend run start:worker         Production worker
+npm --prefix backend run lint                 ESLint
+npm --prefix backend run typecheck            TypeScript check
+npm --prefix backend test                     Unit tests
+npm --prefix backend run test:integration     PostgreSQL/Redis integration tests
+npm --prefix backend run test:race            Focused concurrent-idempotency test
+npm --prefix backend run simulate             HTTP end-to-end simulator
+npm --prefix backend run simulate -- --evaluation  300-order target simulator
+npm --prefix backend run payment:mock -- <url> <order-id> <amount-minor>
+npm --prefix backend run smoke                Health/OpenAPI/docs smoke checks
 ```
 
 Run the k6 workload (after enabling evaluation actors and setting the payment secret):
 
 ```powershell
-k6 run -e BASE_URL=http://localhost:3000 -e PAYMENT_WEBHOOK_SECRET=<local-secret> scripts/load-test.js
+k6 run -e BASE_URL=http://localhost:3000 -e PAYMENT_WEBHOOK_SECRET=<local-secret> backend/scripts/load-test.js
 ```
 
 The k6 scenario drives 100 rider virtual users and 300 order workflows over 120 seconds. It reports API/workflow percentiles and failures; run it only against an isolated test deployment. The Node simulator supports deterministic seed, bounded actor counts, duration, and optional local read-only database invariant checks. It does not write directly to the database.
 
-`npm run test:integration` requires a migrated PostgreSQL database and Redis at `127.0.0.1`; use `DATABASE_URL` and `REDIS_URL` to override. The suite creates isolated actors and deletes its fixture data afterward.
+`npm --prefix backend run test:integration` requires a migrated PostgreSQL database and Redis at `127.0.0.1`; use `DATABASE_URL` and `REDIS_URL` to override. The suite creates isolated actors and deletes its fixture data afterward.
 
 ## Deployment
 
-The backend Docker image runs as a non-root user and can serve independent API and worker processes. The frontend is a separate static Nginx image (`web/Dockerfile`); it contains no backend credentials and proxies `/api` (including SSE), health, and API docs to the API service. `docker compose up --build` builds both images for the local demo and enables the mock-payment control in that build; the API still performs the signed webhook verification. For production, run a persistent API and worker against private managed PostgreSQL and Redis, and serve the frontend behind HTTPS. Run `npx prisma migrate deploy` as a release step, set required environment variables, set `CORS_ORIGIN` if the frontend is on a different origin, and configure ingress/proxy timeouts and buffering for SSE. `/api/payments/mock` returns 404 in production. No Stripe, Razorpay, or other payment-provider integration is included or required; the evaluator-facing signed webhook contract remains available with the configured secret. Set `ENABLE_EVAL_HOOKS=true` only for evaluation. Readiness checks database, Redis, and worker heartbeat; liveness checks only the API process. No deployment URL, paid resource, or live performance result is asserted here.
+The backend Docker image runs as a non-root user and can serve independent API and worker processes. The frontend is a separate static Nginx image (`frontend/Dockerfile`); it contains no backend credentials and proxies `/api` (including SSE), health, and API docs to the API service. `docker compose up -d --build --wait` builds both images for the local demo and enables the mock-payment control in that build; the API still performs the signed webhook verification. For production, run a persistent API and worker against private managed PostgreSQL and Redis, and serve the frontend behind HTTPS. Run `npm --prefix backend run db:migrate` as a release step, set required environment variables, set `CORS_ORIGIN` if the frontend is on a different origin, and configure ingress/proxy timeouts and buffering for SSE. `/api/payments/mock` returns 404 in production. No Stripe, Razorpay, or other payment-provider integration is included or required; the evaluator-facing signed webhook contract remains available with the configured secret. Set `ENABLE_EVAL_HOOKS=true` only for evaluation. Readiness checks database, Redis, and worker heartbeat; liveness checks only the API process. No deployment URL, paid resource, or live performance result is asserted here.
 
 ## Evaluation release and local verification
 
@@ -195,7 +205,11 @@ Use a Compose release supporting !reset. Only the web service publishes a port i
 
 ### Support configuration
 
-Set LLM_BASE_URL=https://api.openai.com/v1, LLM_MODEL=gpt-5.4-mini and LLM_API_KEY to an authorized project API key with model access. Use server-side settings only. Restart the API after changing its environment. For explicit live integration testing set LIVE_LLM_KEY and LIVE_LLM_MODEL in the test process with an isolated test DATABASE_URL and REDIS_URL. The test skips without both values. It sends a synthetic question and order facts to the configured provider and may incur charges. Do not put credentials in code, screenshots or frontend variables.
+Keep `ENABLE_EXTERNAL_LLM=false` while provider eligibility is unconfirmed. A populated key and model alone cannot start inference. The API reads the repository root .env from both source and compiled entry points. Process settings take precedence. Keep credentials out of the browser, build arguments and logs. Compose passes an explicit list of dispatch settings to the worker. Avoid printing resolved Compose configuration because it can contain secrets.
+
+Support requests have a 32-second browser deadline. The control API allows 28 seconds and each of the two provider calls allows 12 seconds. Payment questions include the recorded payment state. Rider location questions include rounded coordinates and a timestamp only for a fresh active assignment with available coordinates. Stale or terminal orders disclose no location.
+
+Run `npm --prefix backend test` for the offline regressions. On the isolated seeded control stack with inference disabled, set `$env:SUPPORT_ONLY="1"` and run `node backend/scripts/verify-browser.mjs` with playwright-core and Edge available. This creates eight simulated orders and checks the selected order in AI Support. Remove the SUPPORT_ONLY environment variable to restore the full browser suite. The separate live integration test has an additional explicit opt-in and stays skipped by default.
 
 The provider selects authorized read-only tools, receives tool results and chooses a verified response. Unsupported arguments, malformed output, unknown claims and provider failures trigger deterministic fallback. Check the response mode before claiming AI success.
 
@@ -204,9 +218,9 @@ The provider selects authorized read-only tools, receives tool results and choos
 Run tests only against dedicated services with migrated PostgreSQL and isolated Redis. The following commands assume BASE_URL, DATABASE_URL and PAYMENT_WEBHOOK_SECRET refer to the same isolated deployment. Set SIM_LAT to separate geographical cohorts. Use a fresh stack when measuring performance.
 
 ```powershell
-npm run simulate -- --all-moving
-npm run simulate -- --evaluation --all-moving
-npm run simulate -- --evaluation
+npm --prefix backend run simulate -- --all-moving
+npm --prefix backend run simulate -- --evaluation --all-moving
+npm --prefix backend run simulate -- --evaluation
 ```
 
 The first two use 100 moving riders and 200 or 300 orders. The third retains silent riders and ignored offers. DURATION_SECONDS controls injection, followed by a drain. Set it below 120 to leave time for deliveries. Workflow latency covers creation through READY. Dispatch latency uses PostgreSQL READY to first offer. Database checks require DATABASE_URL. Each run filters by newly created order and rider IDs. Workflow errors, incomplete creation, all-moving delivery shortfalls and invariant failures exit nonzero.
@@ -217,5 +231,5 @@ The destructive worker test is restricted to a disposable compose.audit.yaml pro
 docker compose -p tomatofinal -f compose.audit.yaml up -d --build --wait
 docker compose -p tomatofinal -f compose.audit.yaml run -d --no-deps --name tomatofinal-replica -p 127.0.0.1:13001:3000 api
 $env:RUN_ISOLATED_CRASH_TEST="tomatofinal"
-node scripts/qa-recovery.mjs
+node backend/scripts/qa-recovery.mjs
 ```

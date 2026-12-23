@@ -1,4 +1,4 @@
-import "dotenv/config";
+import "./load-env";
 import { z } from "zod";
 
 const schema = z.object({
@@ -20,8 +20,9 @@ const schema = z.object({
   ENABLE_BATCHING: z.string().default("true").transform((v) => v === "true"),
   ENABLE_SURGE: z.string().default("true").transform((v) => v === "true"),
   ENABLE_RATE_LIMIT: z.string().default("true").transform((v) => v === "true"),
-  LLM_API_KEY: z.string().optional(),
-  LLM_MODEL: z.string().optional(),
+  ENABLE_EXTERNAL_LLM: z.string().default("false").transform((v) => v === "true"),
+  LLM_API_KEY: z.string().trim().optional(),
+  LLM_MODEL: z.string().trim().optional(),
   LLM_BASE_URL: z.string().url().default("https://api.openai.com/v1"),
   LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"]).default("info"),
   CORS_ORIGIN: z.string().default("*")

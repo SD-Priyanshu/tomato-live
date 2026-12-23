@@ -1,3 +1,4 @@
+import "../src/config/load-env";
 import { runSimulation } from "./simulation";
 
 const controller = new AbortController();

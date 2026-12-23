@@ -10,5 +10,6 @@ process.env.ENABLE_EVAL_HOOKS = "true";
 process.env.ENABLE_RATE_LIMIT = "false";
 process.env.OFFER_TTL_SECONDS = "1";
 process.env.RIDER_OFFLINE_SECONDS = "60";
+process.env.ENABLE_EXTERNAL_LLM = "false";
 process.env.LLM_API_KEY = "";
 process.env.LLM_MODEL = "";

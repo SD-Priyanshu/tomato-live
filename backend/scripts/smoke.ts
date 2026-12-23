@@ -1,3 +1,4 @@
+import "../src/config/load-env";
 async function main(): Promise<void> {
   const baseUrl = process.env.BASE_URL ?? "http://localhost:3000";
   for (const path of ["/health/live", "/openapi.json", "/docs", "/docs/", "/health/ready"]) {

@@ -30,7 +30,11 @@ export async function api<T>(
   const headers = new Headers(init.headers);
   if (token) headers.set("Authorization", `Bearer ${token}`);
   if (init.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
-  const response = await fetch(apiUrl(path), { ...init, headers });
+  const support = path === "/api/support/ask" || /^\/api\/control\/(demo\/)?runs\/[^/]+\/ask$/.test(path);
+  // Allow the control API's 28s deadline to return an error first.
+  const response = await fetch(apiUrl(path), {
+    ...init, headers, signal: init.signal ?? (support ? AbortSignal.timeout(32_000) : null)
+  });
   if (!response.ok) {
     let failure: ApiFailure = { code: "REQUEST_FAILED", message: response.statusText };
     try {

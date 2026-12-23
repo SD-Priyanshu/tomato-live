@@ -29,7 +29,7 @@ services:
       retries: 20
 
   migrate:
-    build: .
+    build: ./backend
     command: ["npx", "prisma", "migrate", "deploy"]
     environment:
       DATABASE_URL: postgresql://tomato:tomato@postgres:5432/tomato_live?schema=public
@@ -39,7 +39,7 @@ services:
     restart: "no"
 
   api:
-    build: .
+    build: ./backend
     command: ["node", "dist/src/server.js"]
 
     environment:
@@ -66,7 +66,7 @@ services:
 
   web:
     build:
-      context: ./web
+      context: ./frontend
       args:
         VITE_ENABLE_MOCK_PAYMENTS: "true"
     ports:
@@ -77,7 +77,7 @@ services:
         restart: true
 
   worker:
-    build: .
+    build: ./backend
     command: ["node", "dist/src/worker.js"]
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]

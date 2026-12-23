@@ -6,6 +6,9 @@ on:
 
 jobs:
   verify:
+    defaults:
+      run:
+        working-directory: backend
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -47,6 +50,9 @@ jobs:
         with:
           node-version: 22
           cache: npm
+          cache-dependency-path: |
+            backend/package-lock.json
+            frontend/package-lock.json
       - run: npm ci
       - run: npm run build
       - run: npm run lint
@@ -54,5 +60,7 @@ jobs:
       - run: npm test
       - run: npm run test:integration
 
-      - run: npm ci --prefix web
-      - run: npm run build --prefix web
+      - run: npm ci
+        working-directory: frontend
+      - run: npm run build
+        working-directory: frontend

@@ -1,3 +1,4 @@
+import "../src/config/load-env";
 import { createHmac, randomUUID } from "node:crypto";
 
 export async function sendMockPayment(
