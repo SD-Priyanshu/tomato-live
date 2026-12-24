@@ -12,6 +12,7 @@ import { paymentsRouter } from "./modules/payments/router";
 import { restaurantsRouter } from "./modules/restaurants/router";
 import { ridersRouter } from "./modules/riders/router";
 import { supportRouter } from "./modules/support/router";
+import { fixtureKey } from "./config/fixture";
 import { assertReady, opsRouter } from "./modules/ops/router";
 import { trackingRouter } from "./modules/tracking/router";
 
@@ -171,16 +172,18 @@ export const openapi = {
 
 const app = express();
 app.disable("x-powered-by");
-app.set("trust proxy", false);
+app.set("trust proxy", env.HOSTED_MODE ? 1 : false);
 app.use(cors({ origin: env.CORS_ORIGIN === "*" ? true : env.CORS_ORIGIN.split(",").map((origin) => origin.trim()) }));
 app.use(pinoHttp({
+  level: env.LOG_LEVEL,
+  autoLogging: !env.HOSTED_MODE,
   genReqId: (req, res) => {
     const requestId = randomUUID();
     req.requestId = requestId;
     res.setHeader("X-Request-Id", requestId);
     return requestId;
   },
-  redact: ["req.headers.authorization", "req.headers.cookie", 'res.headers["set-cookie"]', "req.body.password", 'req.headers["x-signature"]']
+  redact: ["req.headers.authorization", "req.headers.cookie", 'req.headers["x-demo-session"]', 'req.headers["x-fixture-key"]', 'res.headers["set-cookie"]', "req.body.password", 'req.headers["x-signature"]']
 }));
 app.use("/api/payments/webhook", express.raw({ type: "application/json", limit: "64kb" }));
 app.use(express.json({ limit: "64kb" }));
@@ -204,7 +207,15 @@ app.use("/docs", swaggerUi.serve, swaggerUi.setup(openapi));
 app.use("/api/control",controlRouter);
 app.use("/api", authRouter);
 if (env.ENABLE_EVAL_HOOKS) app.use("/api", evalRouter);
-else app.use("/api/eval", notFound);
+else {
+  // The hosted simulator creates fixtures via the existing API on loopback only.
+  if (env.HOSTED_MODE === "portfolio") app.use("/api", (req, res, next) => {
+    if (req.get("X-Fixture-Key") === fixtureKey && req.socket.remoteAddress === "127.0.0.1" && req.headers.host === "127.0.0.1:" + env.PORT)
+      return evalRouter(req, res, next);
+    next();
+  });
+  app.use("/api/eval", notFound);
+}
 app.use("/api/orders", ordersRouter);
 app.use("/api", paymentsRouter);
 app.use("/api/restaurants", restaurantsRouter);

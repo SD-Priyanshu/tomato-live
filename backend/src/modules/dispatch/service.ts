@@ -85,7 +85,7 @@ export async function dispatchOrder(orderId: string): Promise<void> {
   // Only the isolated control stack registers a cohort. Manual and generated actors stay separate.
   let scope: { riders: string[]; customers: string[] } | null = null;
   let simulated = false;
-  if (env.NODE_ENV === "development" && process.env.ENABLE_CONTROL_CENTER === "true") {
+  if (env.HOSTED_MODE === "portfolio" || (env.NODE_ENV === "development" && process.env.ENABLE_CONTROL_CENTER === "true")) {
     scope = JSON.parse(await redis.get("tomato:control:actors") ?? "null");
     if (scope) {
       simulated = scope.customers.includes(order.customerId);

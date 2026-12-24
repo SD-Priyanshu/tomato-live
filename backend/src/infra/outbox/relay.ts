@@ -1,3 +1,4 @@
+import { env } from "../../config/env";
 import { prisma } from "../db/prisma";
 import { dispatchQueue, expiryQueue } from "../queue/queues";
 import { redis } from "../redis/client";
@@ -32,8 +33,8 @@ export async function publishOutboxBatch(): Promise<number> {
           delay,
           attempts: 8,
           backoff: { type: "exponential", delay: 1000 },
-          removeOnComplete: 1000,
-          removeOnFail: 5000
+          removeOnComplete: env.HOSTED_MODE ? 100 : 1000,
+          removeOnFail: env.HOSTED_MODE ? 200 : 5000
         });
       } else if (row.type === "OFFER_EXPIRY") {
         await expiryQueue.add("expire-offer", { offer_id: row.payload.offer_id }, {
@@ -41,8 +42,8 @@ export async function publishOutboxBatch(): Promise<number> {
           delay: Math.max(0, Number(row.payload.delay_ms ?? 0)),
           attempts: 8,
           backoff: { type: "exponential", delay: 1000 },
-          removeOnComplete: 1000,
-          removeOnFail: 5000
+          removeOnComplete: env.HOSTED_MODE ? 100 : 1000,
+          removeOnFail: env.HOSTED_MODE ? 200 : 5000
         });
       } else if (row.type === "ORDER_EVENT") {
         if (orderId && row.payload.event === "rider_assigned" && typeof row.payload.rider_id === "string") {

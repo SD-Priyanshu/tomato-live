@@ -10,11 +10,11 @@ import { dispatchOrder, expireOffer } from "./modules/dispatch/service";
 
 const dispatchWorker = new Worker("tomato-dispatch", async (job) => {
   await dispatchOrder(String(job.data.order_id));
-}, { connection: queueConnection.duplicate(), concurrency: env.WORKER_CONCURRENCY });
+}, { connection: queueConnection, concurrency: env.WORKER_CONCURRENCY });
 
 const expiryWorker = new Worker("tomato-offer-expiry", async (job) => {
   await expireOffer(String(job.data.offer_id));
-}, { connection: queueConnection.duplicate(), concurrency: env.WORKER_CONCURRENCY });
+}, { connection: queueConnection, concurrency: env.WORKER_CONCURRENCY });
 
 for (const worker of [dispatchWorker, expiryWorker]) {
   worker.on("failed", (job, error) => {
@@ -29,6 +29,10 @@ const relayTimer = setInterval(async () => {
   if (relayBusy) return;
   relayBusy = true;
   try {
+    // Public portfolio writes come from a locked demo run. Keep a slower
+    // recovery sweep for delayed jobs and unpublished rows after a crash.
+    if (env.HOSTED_MODE === "portfolio" && Date.now() - lastRelaySuccess < 10000 &&
+        !(await redis.exists("tomato:control:lock"))) return;
     await publishOutboxBatch();
     lastRelaySuccess = Date.now();
   } catch (error) {
@@ -36,7 +40,7 @@ const relayTimer = setInterval(async () => {
   } finally {
     relayBusy = false;
   }
-}, 250);
+}, env.HOSTED_MODE === "portfolio" ? 1000 : 250);
 relayTimer.unref();
 
 const heartbeatTimer = setInterval(() => {
@@ -86,7 +90,7 @@ const reconcileTimer = setInterval(async () => {
   } finally {
     reconciliationBusy = false;
   }
-}, 10_000);
+}, env.HOSTED_MODE === "portfolio" ? 30_000 : 10_000);
 reconcileTimer.unref();
 
 const staleLocationScript = `
@@ -140,9 +144,9 @@ async function rebuildActiveRiderMappings(): Promise<void> {
     });
   }
 }
-void rebuildActiveRiderMappings().catch((error: unknown) => {
+redis.on("ready", () => void rebuildActiveRiderMappings().catch((error: unknown) => {
   console.error("Could not rebuild active tracking mappings", error);
-});
+}));
 
 console.info("Tomato Live workers started");
 let stopping = false;
@@ -164,7 +168,7 @@ const probe = createServer(async (req, res) => {
     res.writeHead(503).end();
   }
 });
-probe.listen(3001, "127.0.0.1");
+probe.listen(3001, process.env.PRIVATE_WORKER_PROBE === "true" ? "0.0.0.0" : "127.0.0.1");
 async function shutdown(signal: string): Promise<void> {
   if (stopping) return;
   stopping = true;
@@ -174,8 +178,8 @@ async function shutdown(signal: string): Promise<void> {
   clearInterval(heartbeatTimer);
   clearInterval(reconcileTimer);
   clearInterval(locationCleanupTimer);
+  await Promise.allSettled([dispatchWorker.close(), expiryWorker.close()]);
   await Promise.allSettled([
-    dispatchWorker.close(), expiryWorker.close(),
     prisma.$disconnect(), redis.quit(), queueConnection.quit()
   ]);
   process.exit(0);

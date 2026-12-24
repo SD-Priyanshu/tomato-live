@@ -7,7 +7,7 @@ import { randomBytes, createHash } from "node:crypto";
 import { signToken, authenticate, requireRoles } from "../middleware/auth";
 import { rateLimit } from "../middleware/rate-limit";
 import { prisma } from "../infra/db/prisma";
-import { redis, geoKey, seenKey } from "../infra/redis/client";
+import { redis, geoKey, seenKey, metadataKey } from "../infra/redis/client";
 import { runSimulation } from "../../scripts/simulation";
 import { registerActors, newRun, log, measure, origin, settings, type Run } from "./monitor";
 import { experiment, scenarios } from "./scenarios";
@@ -37,6 +37,7 @@ const detail = (r: Run) => ({
 });
 
 controlRouter.get("/overview", (_req, res) => {
+  if (env.HOSTED_MODE) return res.status(404).end();
   res.set("Cache-Control", "no-store").json({
     enabled,
     scenarios,
@@ -50,26 +51,28 @@ controlRouter.get("/overview", (_req, res) => {
 });
 const actions = Router();
 const demo = Router();
-const demoEnabled = enabled && env.ENABLE_RATE_LIMIT && process.env.ENABLE_SIMULATION_DEMO === "true";
+const hosted = env.HOSTED_MODE === "portfolio";
+const demoEnabled = hosted || enabled && env.ENABLE_RATE_LIMIT && process.env.ENABLE_SIMULATION_DEMO === "true";
 const owners = new WeakMap<Run, string>();
 const cookieName = "tomato_demo";
 const sessionKey = (id: string) => "tomato:demo:" + createHash("sha256").update(id).digest("hex");
 demo.use((req, res, next) => {
   res.set("Cache-Control", "no-store");
   if (!demoEnabled)
-    return next(new AppError(403, "DEMO_DISABLED", "Open the local simulation stack on port 15173."));
+    return next(new AppError(403, "DEMO_DISABLED", env.HOSTED_MODE ? "Public runs are paused during competition evaluation." : "Open the local simulation stack on port 15173."));
   const source = req.get("origin");
   if (
+    hosted ? (source !== env.CORS_ORIGIN || req.get("X-Tomato-Demo") !== "1") :
     !["localhost", "127.0.0.1"].includes(req.hostname) ||
     req.get("X-Tomato-Demo") !== "1" ||
     ((req.method !== "GET" || source) && source !== "http://" + req.hostname + ":15173") ||
     (req.get("sec-fetch-site") && req.get("sec-fetch-site") !== "same-origin")
   )
-    return next(new AppError(403, "DEMO_ORIGIN", "Use the local simulation page."));
+    return next(new AppError(403, "DEMO_ORIGIN", hosted ? "Use the configured dashboard origin." : "Use the local simulation page."));
   next();
 });
 demo.use(rateLimit(240, 60, "demo-total"), async (req, res, next) => {
-  const id = req
+  const id = hosted ? req.get("X-Demo-Session") : req
     .get("cookie")
     ?.split(/;\s*/)
     .find((c) => c.startsWith(cookieName + "="))
@@ -82,6 +85,7 @@ demo.post("/session", rateLimit(30, 60, "demo-session"), async (_req, res) => {
   if (!res.locals.owner) {
     const id = randomBytes(32).toString("hex");
     await redis.set(sessionKey(id), "1", "EX", 3600);
+    if (hosted) return res.json({ session: id });
     res.cookie(cookieName, id, { httpOnly: true, sameSite: "strict", path: "/api/control/demo" });
   }
   res.sendStatus(204);
@@ -148,7 +152,7 @@ actions.post("/runs/:id/ask", rateLimit(20, 60, "control-ask"), async (req, res)
   res.status(response.status).json(await response.json());
 });
 
-actions.post("/runs", rateLimit(30, 60, "control-start"), async (req, res) => {
+actions.post("/runs", rateLimit(hosted ? 4 : 30, 60, "control-start"), async (req, res) => {
   const input = z
     .union([
       z.object({ config: settings }).strict(),
@@ -194,9 +198,21 @@ actions.post("/runs", rateLimit(30, 60, "control-start"), async (req, res) => {
       "DEMO_LIMIT",
       "Use up to 300 orders, 300 seconds and two slots in the demo area.",
     );
+  if (hosted && (config.orders > 20 || config.riders > 10 || config.customers > 10 ||
+      config.restaurants > 4 || config.duration > 90 || config.rate > 2))
+    throw new AppError(400, "DEMO_LIMIT", "Maximum 20 orders, 10 riders, 10 customers, 4 restaurants, 90 seconds and 2 orders/s.");
   const r: Run = { ...newRun(config, name), sample: null };
   if (active || !(await redis.set(lock, r.id, "EX", 1800, "NX")))
     throw new AppError(409, "RUN_BUSY", "A simulation is already running");
+  if (hosted) {
+    const key = "tomato:demo:starts:" + Math.floor(Date.now() / 86400000);
+    const starts = await redis.incr(key);
+    if (starts === 1) await redis.expire(key, 172800);
+    if (starts > 40) {
+      await redis.del(lock);
+      throw new AppError(429, "DEMO_LIMIT", "Daily demo allowance reached. Try again tomorrow.");
+    }
+  }
   if (res.locals.owner) owners.set(r, res.locals.owner);
   active = r;
   history.unshift(r);
@@ -220,6 +236,9 @@ async function retire(r: Run) {
     .zrem(geoKey, ...ids)
     .zrem(seenKey, ...ids)
     .exec();
+  if (hosted && ids.length) {
+    await redis.hdel(metadataKey, ...ids.flatMap(id => [id + ":lat", id + ":lng", id + ":client_ts"]));
+  }
   const open = await prisma.order.findMany({
     where: {
       customerId: { in: actors.customers.map((c) => c.id) },

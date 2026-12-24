@@ -1,0 +1,146 @@
+# Apply after compose.yaml and compose.eval.yaml. Only web joins both networks.
+x-service: &service
+  restart: unless-stopped
+  stop_grace_period: 30s
+  logging:
+    driver: local
+    options: {max-size: "10m", max-file: "3"}
+
+x-main: &main
+  DATABASE_URL: &db "postgresql://tomato:${EC2_DB_PASSWORD:?Set a hex password}@postgres:5432/tomato_live?schema=public&connection_limit=12"
+  HOSTED_MODE: competition
+  PRIVATE_WORKER_PROBE: "true"
+  ENABLE_EXTERNAL_LLM: "false"
+  LOG_LEVEL: warn
+
+x-demo: &demo
+  NODE_ENV: production
+  PORT: "3000"
+  HOSTED_MODE: portfolio
+  PRIVATE_WORKER_PROBE: "true"
+  ENABLE_EVAL_HOOKS: "false"
+  ENABLE_RATE_LIMIT: "true"
+  ENABLE_EXTERNAL_LLM: "false"
+  JWT_SECRET: ${EC2_DEMO_JWT:?Set a separate demo signing key}
+  PAYMENT_WEBHOOK_SECRET: ${EC2_DEMO_PAYMENT:?Set a separate demo payment secret}
+  CORS_ORIGIN: ${EVAL_ORIGIN:?Set the HTTPS origin}
+  DATABASE_URL: &demo-db "postgresql://demo:${EC2_DEMO_DB_PASSWORD:?Set a hex password}@demo-db:5432/demo?connection_limit=4"
+  REDIS_URL: redis://demo-redis:6379
+  WORKER_CONCURRENCY: "3"
+  LOG_LEVEL: warn
+
+x-demo-process: &demo-process
+  <<: *service
+  build: ./backend
+  environment: *demo
+  networks: [demo]
+  cpus: 0.40
+  mem_limit: 512m
+  depends_on:
+    demo-migrate: {condition: service_completed_successfully}
+    demo-redis: {condition: service_healthy}
+
+services:
+  postgres:
+    <<: *service
+    environment:
+      POSTGRES_PASSWORD: ${EC2_DB_PASSWORD}
+  redis:
+    <<: *service
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction", "--maxmemory", "512mb"]
+  migrate:
+    environment:
+      DATABASE_URL: *db
+  api:
+    <<: *service
+    environment: *main
+    depends_on:
+      worker: {condition: service_healthy}
+    healthcheck: &ready
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+  worker:
+    <<: *service
+    environment: *main
+  web:
+    <<: *service
+    build:
+      args:
+        VITE_API_BASE_URL: "/"
+    ports: !override
+      - "${EC2_HTTP_BIND:-80}:80"
+      - "${EC2_HTTPS_BIND:-443}:443"
+    volumes:
+      - ./deploy/aws/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ${EC2_TLS_DIR:?Set directory containing fullchain.pem and privkey.pem}:/etc/tomato-tls:ro
+      - ${EC2_ACME_DIR:-/var/www/tomato-acme}:/var/www/acme:ro
+    networks: [edge, default, demo]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider --no-check-certificate https://127.0.0.1/"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+
+  demo-db:
+    <<: *service
+    image: postgres:17-alpine
+    networks: [demo]
+    cpus: 0.30
+    mem_limit: 512m
+    environment:
+      POSTGRES_USER: demo
+      POSTGRES_DB: demo
+      POSTGRES_PASSWORD: ${EC2_DEMO_DB_PASSWORD}
+    volumes: [demo-db:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "demo", "-d", "demo"]
+      interval: 5s
+      retries: 20
+  demo-redis:
+    <<: *service
+    image: redis:7-alpine
+    networks: [demo]
+    cpus: 0.15
+    mem_limit: 256m
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction", "--maxmemory", "96mb"]
+    volumes: [demo-cache:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 20
+  demo-migrate:
+    build: ./backend
+    networks: [demo]
+    command: ["node", "node_modules/prisma/build/index.js", "migrate", "deploy"]
+    environment:
+      DATABASE_URL: *demo-db
+    depends_on:
+      demo-db: {condition: service_healthy}
+    restart: "no"
+  demo-api:
+    <<: *demo-process
+    command: ["node", "dist/src/server.js"]
+    healthcheck: *ready
+  demo-worker:
+    <<: *demo-process
+    networks:
+      demo:
+        aliases: [worker]
+    command: ["node", "dist/src/worker.js"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+
+networks:
+  edge: {}
+  default: {internal: true}
+  demo: {internal: true}
+volumes:
+  demo-db:
+  demo-cache:

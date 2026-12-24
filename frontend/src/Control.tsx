@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useState } from "react";
 import { CircleMarker, MapContainer, Polyline, TileLayer, Tooltip, useMap } from "react-leaflet";
 import type { Point } from "./types";
-import { api } from "./api";
+import { api, ApiError, apiUrl } from "./api";
 import "./control.css";
 
 const defaults = {
@@ -188,9 +188,12 @@ function FleetMap({
 }
 const pages = ["Simulation", "Test Scenarios", "AI Support"];
 const base = "/api/control/demo";
+const remote = !!import.meta.env.VITE_API_BASE_URL;
+const orderRate = remote ? 2 : 10;
+let session = sessionStorage.getItem("tomato-demo") || "";
 function request<T>(path: string, body?: unknown) {
   return api<T>(base + path, undefined, {
-    headers: { "X-Tomato-Demo": "1" },
+    headers: { "X-Tomato-Demo": "1", ...(remote && session ? { "X-Demo-Session": session } : {}) },
     ...(body ? { method: "POST", body: JSON.stringify(body) } : {}),
   });
 }
@@ -324,7 +327,7 @@ export function Control() {
     [selected, select] = useState(""),
     [question, ask] = useState("Where is my order and when will it arrive?"),
     [reply, answer] = useState<Reply>(),
-    [connection, setConnection] = useState(""),
+    [connection, setConnection] = useState(remote ? "Connecting to Tomato Live. A sleeping server can take a minute to start." : ""),
     [error, warn] = useState(""),
     [pending, wait] = useState(false),
     [revision, refresh] = useState(0);
@@ -333,10 +336,25 @@ export function Control() {
       timer: number,
       connected = false;
     let cachedSim: Run | undefined, cachedTest: Run | undefined;
+    let idleSince = Date.now();
+    function wake() {
+      idleSince = Date.now();
+    }
+    window.addEventListener("pointerdown", wake);
+    window.addEventListener("keydown", wake);
     async function poll() {
+      if (remote && (document.hidden || Date.now() - idleSince > 180000)) {
+        timer = window.setTimeout(poll, 3000);
+        return;
+      }
       try {
         if (!connected) {
-          await request("/session", {});
+          const result = await request<{ session: string } | undefined>("/session", {});
+          if (done) return;
+          if (result?.session) {
+            session = result.session;
+            sessionStorage.setItem("tomato-demo", session);
+          }
           connected = true;
         }
         if (done) return;
@@ -364,7 +382,11 @@ export function Control() {
         inspect(b);
       } catch (e) {
         if (!done) {
-          setConnection((e as Error).message);
+          if (e instanceof ApiError && e.code === "DEMO_DISABLED") {
+            setConnection(e.message);
+            return;
+          }
+          setConnection(remote ? "Server waking up or temporarily unavailable. Retrying shortly." : (e as Error).message);
           connected = false;
         }
       }
@@ -374,6 +396,8 @@ export function Control() {
     return () => {
       done = true;
       clearTimeout(timer);
+      window.removeEventListener("pointerdown", wake);
+      window.removeEventListener("keydown", wake);
     };
   }, [revision]);
   useEffect(() => {
@@ -404,12 +428,12 @@ export function Control() {
     }
   }
   const fields = [
-    ["riders", "Riders", 100],
-    ["orders", "Orders", 300],
-    ["restaurants", "Restaurants", 20],
-    ["customers", "Customers", 100],
+    ["riders", "Riders", remote ? 10 : 100],
+    ["orders", "Orders", remote ? 20 : 300],
+    ["restaurants", "Restaurants", remote ? 4 : 20],
+    ["customers", "Customers", remote ? 10 : 100],
     ["capacity", "Rider capacity", 2],
-    ["duration", "Duration (seconds)", 300],
+    ["duration", "Duration (seconds)", remote ? 90 : 300],
   ] as const;
   const stop = (
     <button
@@ -456,7 +480,7 @@ export function Control() {
               </button>
             ))}
           </nav>
-          <a href="/docs" target="_blank" rel="noreferrer">
+          <a href={apiUrl("/docs")} target="_blank" rel="noreferrer">
             API Documentation ↗
           </a>
         </div>
@@ -473,9 +497,9 @@ export function Control() {
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
-                  if (config.orders > 10 * config.duration)
+                  if (config.orders > orderRate * config.duration)
                     return warn(
-                      "Allow at least " + Math.ceil(config.orders / 10) + " seconds for these orders.",
+                      "Allow at least " + Math.ceil(config.orders / orderRate) + " seconds for these orders.",
                     );
                   if (Math.ceil(config.orders / config.customers) * 1.05 > 115 + 1.8 * config.duration)
                     return warn("Increase the customer count or duration to stay within the order limit.");

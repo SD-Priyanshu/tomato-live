@@ -3,6 +3,7 @@ import { z } from "zod";
 
 const schema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+  HOSTED_MODE: z.enum(["competition", "portfolio"]).optional(),
   PORT: z.coerce.number().int().positive().default(3000),
   DATABASE_URL: z.string().min(1),
   REDIS_URL: z.string().url(),
@@ -29,6 +30,17 @@ const schema = z.object({
 });
 
 export const env = schema.parse(process.env);
+if (env.HOSTED_MODE) {
+  if (env.PORT === 3001 || env.JWT_SECRET === env.PAYMENT_WEBHOOK_SECRET ||
+      (env.HOSTED_MODE === "portfolio" && env.PAYMENT_WEBHOOK_SECRET.length < 32)) {
+    throw new Error("Use distinct strong secrets and reserve port 3001 for the worker");
+  }
+  if (env.NODE_ENV !== "production" || env.ENABLE_EXTERNAL_LLM || !env.ENABLE_RATE_LIMIT ||
+      env.ENABLE_EVAL_HOOKS !== (env.HOSTED_MODE === "competition") ||
+      !/^https:\/\/[a-z0-9.-]+$/.test(env.CORS_ORIGIN)) {
+    throw new Error("Check hosted mode, production, evaluation, limits and HTTPS origin settings");
+  }
+}
 if (env.NODE_ENV === "production" && env.JWT_SECRET.includes("replace-with")) {
   throw new Error("JWT_SECRET must be replaced in production");
 }

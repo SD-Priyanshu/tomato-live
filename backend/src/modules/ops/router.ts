@@ -76,6 +76,11 @@ export async function assertReady(): Promise<void> {
     if (redis.status !== "ready") throw new AppError(503, "REDIS_UNAVAILABLE", "Redis is unavailable");
     await prisma.$queryRaw`SELECT 1`;
     await redis.ping();
+    if (env.HOSTED_MODE) {
+      const host = process.env.PRIVATE_WORKER_PROBE === "true" ? "worker" : "127.0.0.1";
+      const worker = await fetch(`http://${host}:3001/ready`, { signal: AbortSignal.timeout(1500) });
+      if (!worker.ok) throw new AppError(503, "WORKER_UNAVAILABLE", "Worker is not ready");
+    }
     const heartbeat = await redis.get("tomato:worker:heartbeat");
     if (!heartbeat || Date.now() - Number(heartbeat) > 20_000) {
       throw new AppError(503, "WORKER_UNAVAILABLE", "Worker heartbeat is stale");

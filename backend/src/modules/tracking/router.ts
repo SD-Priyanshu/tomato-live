@@ -31,7 +31,7 @@ function openStream(req: Request, res: Response, next: (error?: unknown) => void
     const connectionKey = `tomato:sse:${req.actor!.id}`;
     const connections = await redis.incr(connectionKey);
     if (connections === 1) await redis.expire(connectionKey, 3600);
-    if (connections > 5) {
+    if (connections > 5 || (env.HOSTED_MODE && activeStreams.size >= 28)) {
       await redis.decr(connectionKey);
       throw new AppError(429, "SSE_CONNECTION_LIMIT", "Too many tracking streams for this customer");
     }

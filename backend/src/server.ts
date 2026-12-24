@@ -5,7 +5,7 @@ import { redis } from "./infra/redis/client";
 import { queueConnection, dispatchQueue, expiryQueue } from "./infra/queue/queues";
 import { closeTrackingStreams } from "./modules/tracking/router";
 
-const server = app.listen(env.PORT, () => {
+const server = app.listen(env.PORT, "0.0.0.0", () => {
   console.info(`Tomato Live API listening on ${env.PORT}`);
 });
 

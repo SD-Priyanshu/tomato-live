@@ -116,11 +116,11 @@ docker compose up -d --build --wait
 
 Compose starts a one-shot, non-destructive `prisma migrate deploy` service before the API/worker, then serves the web app at `http://localhost:5173`. The API remains available at `http://localhost:3000`. PostgreSQL and Redis data use named volumes. Redis is configured with AOF and `noeviction`, required for reliable BullMQ operation.
 
-Environment values are validated at startup. `DATABASE_URL`, `REDIS_URL`, `JWT_SECRET`, and `PAYMENT_WEBHOOK_SECRET` are required. For this project's local evaluator-contract demo, set `PAYMENT_WEBHOOK_SECRET=whsec_aiopen_r2_test` in the ignored local `.env`; do not commit `.env` or copy this public evaluation value into production. `.env.example` intentionally leaves the value blank.
+Environment values are validated at startup. `DATABASE_URL`, `REDIS_URL`, `JWT_SECRET`, and `PAYMENT_WEBHOOK_SECRET` are required. For this project's local evaluator-contract demo, set `PAYMENT_WEBHOOK_SECRET=whsec_aiopen_r2_test` in the ignored local `.env`; do not commit `.env`. Use the published test value only for competition fixtures, including the hosted competition mode. Rotate it before opening the portfolio. `.env.example` intentionally leaves the value blank.
 
 ## Frontend development
 
-The four role workspaces remain in frontend/src as reference components. The shipped entry opens Simulation. Use the isolated profile above for an interactive demo. Standalone Vite on port 5173 can preview the layout, but the demo API accepts browser mutations only from the local port 15173 origin. Rebuild the web service after edits with `docker compose up -d --build web` in the sandbox shell.
+The four role workspaces remain in frontend/src as reference components. The shipped entry opens Simulation. Use the isolated profile above for an interactive demo. Standalone Vite on port 5173 can preview the layout, but the local control profile accepts browser mutations only from the local port 15173 origin. Rebuild the web service after edits with `docker compose up -d --build web` in the sandbox shell.
 
 Build the static frontend with `npm --prefix frontend ci; npm --prefix frontend run build`. For a standalone static deployment, set `VITE_API_BASE_URL` at build time to the API origin and configure the API's `CORS_ORIGIN` to the frontend origin. The web server or ingress must forward `/api`, `/health`, `/docs`, and `/openapi.json` to the API. Do not buffer `/api/orders/:id/track` responses; use long-lived upstream timeouts for SSE. Alternatively, the Compose web image serves the frontend and reverse-proxies API and SSE traffic on the same origin.
 
@@ -208,11 +208,13 @@ The k6 scenario drives 100 rider virtual users and 300 order workflows over 120 
 
 ## Deployment
 
+For the free Render configuration, follow [RENDER_DEPLOYMENT.md](RENDER_DEPLOYMENT.md) and review the [resource-constrained results](RENDER_TESTS.md). The hosted API and worker run as separate processes in one Docker service. The frontend is a Static Site. Portfolio mode enables a bounded cross-origin dashboard. Competition mode reserves the backend for evaluator traffic. Check the shared workspace limits before provisioning anything.
+
 The backend Docker image runs as a non-root user and can serve independent API and worker processes. The frontend is a separate static Nginx image (`frontend/Dockerfile`); it contains no backend credentials and proxies `/api` (including SSE), health, and API docs to the API service. `docker compose up -d --build --wait` builds both images for the standard local stack; the API still performs the signed webhook verification. For production, run a persistent API and worker against private managed PostgreSQL and Redis, and serve the frontend behind HTTPS. Run `npm --prefix backend run db:migrate` as a release step, set required environment variables, set `CORS_ORIGIN` if the frontend is on a different origin, and configure ingress/proxy timeouts and buffering for SSE. `/api/payments/mock` returns 404 in production. No Stripe, Razorpay, or other payment-provider integration is included or required; the evaluator-facing signed webhook contract remains available with the configured secret. Set `ENABLE_EVAL_HOOKS=true` only for evaluation. Readiness checks database, Redis, and worker heartbeat; liveness checks only the API process. No deployment URL, paid resource, or live performance result is asserted here.
 
 ## Evaluation release and local verification
 
-The simplified dashboard is restricted to the local control profile. Use `/docs` as the evaluator landing page. A production demo session returns HTTP 403 by design. The evaluator API excludes the root development env file and uses explicit Compose settings. External inference stays off. All five long-running evaluation services restart unless stopped. Migration runs once per release.
+The local dashboard uses the control profile. Use `/docs` as the evaluator landing page. Evaluation deployments return HTTP 403 for demo sessions. The separate hosted portfolio mode enables demo sessions with public evaluation disabled. The evaluator API excludes the root development env file and uses explicit Compose settings. External inference stays off. All five long-running evaluation services restart unless stopped. Migration runs once per release.
 
 The default stack leaves actor creation off. Use a separate Compose project for the competition. Keep local settings in ignored .env or the host secret manager. Supply EVAL_JWT_SECRET with at least 32 fresh random characters, EVAL_ORIGIN with the HTTPS frontend origin and PAYMENT_WEBHOOK_SECRET with the value required by the brief. Use a dedicated database and Redis. Never reuse the publicly specified evaluator value for real payments.
 

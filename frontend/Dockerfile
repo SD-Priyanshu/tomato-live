@@ -1,6 +1,7 @@
 FROM node:22-alpine AS build
 WORKDIR /app
 ARG VITE_ENABLE_MOCK_PAYMENTS=false
+ARG VITE_API_BASE_URL=""
 ENV VITE_ENABLE_MOCK_PAYMENTS=$VITE_ENABLE_MOCK_PAYMENTS
 COPY package.json package-lock.json ./
 RUN npm ci

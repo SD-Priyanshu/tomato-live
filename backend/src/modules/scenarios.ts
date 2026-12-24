@@ -1,3 +1,4 @@
+import { fixtureKey } from "../config/fixture";
 import { randomUUID, createHmac } from "node:crypto";
 import { setTimeout as pause } from "node:timers/promises";
 import type { ActorSet } from "../../scripts/simulation";
@@ -119,9 +120,9 @@ export const scenarios = [
   ],
   [
     "limit",
-    "Distributed throttling",
-    "Send 72 location updates through two servers.",
-    "Both servers share a limit and allow new updates after a pause.",
+    env.HOSTED_MODE ? "Location throttling" : "Distributed throttling",
+    env.HOSTED_MODE ? "Send 72 location updates." : "Send 72 location updates through two servers.",
+    env.HOSTED_MODE ? "The API allows updates after a pause." : "Both servers share a limit and allow new updates after a pause.",
   ],
   [
     "support",
@@ -161,7 +162,7 @@ export async function experiment(run: Run) {
   ) {
     signal.throwIfAborted();
     const start = Date.now();
-    const response = await fetch((replica ? "http://replica:3000" : origin) + "/api/" + path, {
+    const response = await fetch((replica && !env.HOSTED_MODE ? "http://replica:3000" : origin) + "/api/" + path, {
       method: body ? "POST" : "GET",
       headers: {
         "Content-Type": "application/json",
@@ -174,7 +175,7 @@ export async function experiment(run: Run) {
     const data = await response.json();
     run.latencies.push(Date.now() - start);
     const preview = path === "eval/actors" ? "actor tokens withheld" : response.statusText;
-    log(run, "HTTP " + response.status, (replica ? "Replica: " : "") + path + " " + preview);
+    log(run, "HTTP " + response.status, (replica && !env.HOSTED_MODE ? "Replica: " : "") + path + " " + preview);
     return { ...data, code: response.status } as Result;
   }
   const center = { lat: config.lat, lng: config.lng };
@@ -184,7 +185,7 @@ export async function experiment(run: Run) {
       "eval/actors",
       undefined,
       { riders, restaurants: 1, customers: 1, near: { ...center, lat }, rider_capacity: config.capacity },
-      { "X-Include-Menu": "true" },
+      { "X-Include-Menu": "true", "X-Fixture-Key": fixtureKey },
     );
     if (data.code !== 201) throw new Error("Actor setup failed");
     return data as unknown as ActorSet;
@@ -320,7 +321,7 @@ export async function experiment(run: Run) {
     return;
   }
   if (name === "limit") {
-    if (process.env.CONTROL_REPLICA !== "true") throw new Error("Second local API is required");
+    if (!env.HOSTED_MODE && process.env.CONTROL_REPLICA !== "true") throw new Error("Second local API is required");
     const replies = await Promise.all(
       Array.from({ length: 72 }, (_, i) => ping(rider, center.lat, i % 2 === 0)),
     );
@@ -331,7 +332,7 @@ export async function experiment(run: Run) {
         n <= 12 &&
         replies.every((r) => [200, 429].includes(r.code)) &&
         (await ping(rider, center.lat, true)).code === 200,
-      n + " throttled, replica recovered",
+      n + (env.HOSTED_MODE ? " throttled, API recovered" : " throttled, replica recovered"),
     );
     return;
   }
@@ -442,6 +443,14 @@ export async function experiment(run: Run) {
   check((await accept(rider, offer)).code === 200, "Offer accepted");
   await wait(650);
   if (name === "tracking") {
+    // The assignment outbox event can arrive after the HTTP acceptance response.
+    // Wait for the actual routing metadata before the scenario's one movement.
+    const until = Date.now() + 8000;
+    while (!(await redis.sismember("tomato:rider-orders:" + rider.id, id)) ||
+           !(await redis.hexists("tomato:order-meta:" + id, "restaurant_lat"))) {
+      if (Date.now() >= until) throw new Error("Tracking metadata unavailable after assignment");
+      await wait(150);
+    }
     const initial = await stream(id);
     check(
       (await stream(id, true)) !== initial && run.streams >= 3,

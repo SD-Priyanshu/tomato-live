@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { PrismaClient } from "@prisma/client";
+import { fixtureKey } from "../src/config/fixture";
 import { sendMockPayment } from "./mock-payment";
 
 export type ActorSet = {
@@ -344,7 +345,7 @@ export async function runSimulation(config: SimulationOptions) {
   if (!Number.isFinite(speed) || speed <= 0) throw new Error("SPEED must be greater than zero");
   const actors = await call<ActorSet>("/api/eval/actors", undefined, {
     method: "POST",
-    headers: { "X-Include-Menu": "true" },
+    headers: { "X-Include-Menu": "true", ...(config.onActors ? { "X-Fixture-Key": fixtureKey } : {}) },
     body: JSON.stringify({
       riders: targetRiders,
       restaurants: config.restaurants,
