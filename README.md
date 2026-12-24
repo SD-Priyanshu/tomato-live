@@ -10,13 +10,29 @@ Run the commands below from the repository root. Keep .env beside compose.yaml. 
 - **frontend/** contains the React app, Vite configuration and Nginx image. The Compose service name remains web.
 - **Root** contains documentation, Compose configurations, environment files and GitHub Actions.
 
-With a configured .env, start the standard stack with `docker compose up -d --build --wait`. The demo controls require the separate local profile below, as before.
+## Start locally on Windows
+
+Start Docker Desktop and open PowerShell in the project root. If PowerShell blocks local scripts, run `Set-ExecutionPolicy -Scope Process RemoteSigned` once in that terminal. This setting expires when you close it.
+
+```powershell
+.\start.ps1
+```
+
+Open **http://127.0.0.1:15173/** and select **Start Simulation**. No login, host npm install, manual seed or separate backend command is required. The first start builds missing images. After changing source code or Dockerfiles, use `.\start.ps1 -Build` to refresh images.
+
+- `.\status.ps1` shows containers, health and links. A migration container that exited with code 0 is normal.
+- `.\stop.ps1` stops only the simulation and keeps its containers and data volumes.
+- [Swagger](http://127.0.0.1:13000/docs/), [liveness](http://127.0.0.1:13000/health/live) and [readiness](http://127.0.0.1:13000/health/ready) use the simulation API.
+
+These commands reuse the **tomatocontrol** project and its local signing secrets. On first use they generate random secrets without writing them to disk outside Docker or changing your shell settings. Keep ports 15173, 13000, 15432 and 16379 free for this project. Keep the demo local and never forward its ports publicly.
+
+The standard application (`docker compose up -d --build --wait` with a configured .env), audit and evaluator workflows remain separate. The standard application does not enable interactive controls.
 
 ## Delivery simulation
 
 Open **http://127.0.0.1:15173** on the isolated stack. In **Simulation**, set riders and orders, then click **Start Simulation**. No login is needed. **Test Scenarios** runs individual backend checks. **AI Support** answers questions about orders from the latest simulation. The header links to Swagger.
 
-### Start locally
+### Optional manual setup for seeded control tests
 
 Use a disposable project. This stack binds the web and API services to loopback ports 15173 and 13000 and its own PostgreSQL and Redis to 15432 and 16379. Do not run another project on those ports. The API replica is internal. Use one management API per project. Keep these shell variables in a dedicated PowerShell session.
 
