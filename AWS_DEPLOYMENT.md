@@ -4,7 +4,7 @@ This is a manual deployment. No AWS credentials, IAM role or cloud automation ar
 
 ## 1. Server and network
 
-- Use an existing or separately approved Ubuntu Server 24.04 LTS x86-64 host. Allow 2–4 vCPUs and 8 GB RAM. Prefer four sustained vCPUs for evaluation. Monitor CPU credits on burstable instances. Use 40 GB encrypted gp3 storage if available, 30 GB minimum with frequent space checks. Keep Docker data on persistent EBS.
+- Use an existing or separately approved Ubuntu Server 24.04 LTS x86-64 host. The candidate is m7i-flex.large with 2 vCPUs and 8 GiB RAM. Check the Flex limitations and local evidence in section 5 before relying on the two-minute target. Use 40 GB encrypted gp3 storage if available, 30 GB minimum with frequent space checks. Keep Docker data on persistent EBS.
 - Point a domain you control at the server's public IPv4 with an A record. Remove stale AAAA records unless IPv6 is configured end to end. Check the address after every EC2 stop/start. A stable address can cost money.
 - In the [EC2 security group](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/security-group-rules-reference.html), allow TCP 443 and 80 from the internet. HTTP serves certificate challenges and otherwise redirects to HTTPS. Restrict TCP 22 to your current admin IP /32 or use an existing secure management channel. Use SSH keys and require IMDSv2. Leave PostgreSQL 5432, Redis 6379, API 3000, worker 3001 and development ports closed. Docker port publishing can bypass host firewall rules.
 - Allow outbound DNS, HTTPS, package updates and time synchronization. Check `timedatectl status` for a synchronized clock. The payment signature depends on Unix seconds.
@@ -154,7 +154,7 @@ SQL
 
 Check exit status, delivery counts, errors, duplicate assignments, capacity violations and counter mismatches. The CLI includes a 40-second drain after injection. Compare the actual persisted creation-to-delivery interval with 120 seconds. Keep each run's output separately. The SQL assumes fresh cohorts.
 
-### Local Linux-container verification
+### Earlier four-CPU local Linux-container verification
 
 Docker Desktop on Windows ran the Linux containers with about 7.6 GiB available to the Docker engine. The two benchmark runs used four shared logical CPUs via Docker cpuset for the application and data services, including the client running inside the API container. Other local projects remained online. The proxy was recreated for the ACME challenge check during the second run and was outside the benchmark path. Test secrets were random. Results describe this machine only.
 
@@ -171,7 +171,65 @@ Docker Desktop on Windows ran the Linux containers with about 7.6 GiB available 
 
 Both BullMQ failed sets were empty. A separate HTTPS test using a locally trusted test certificate delivered two signed orders and received the sampled SSE delivery through Nginx. Headless Edge completed 12 isolated demo deliveries with seven stream events and a grounded fallback answer. A foreign demo origin returned 403. HTTP redirection, ACME test-file serving, Swagger, OpenAPI and readiness passed. Both migration services exited successfully and nine persistent services became healthy. A stop/start retained all 502 evaluator-side orders and 12 demo orders. A main database dump restored into a separate empty database with 502 orders.
 
-The two-vCPU case, real EC2 CPU credits, EBS behavior, Ubuntu boot, public DNS, real certificate issuance/renewal, external evaluator traffic and a full Redis disaster restore remain unverified.
+Real EC2 scheduling, EBS behavior, Ubuntu boot, public DNS, real certificate issuance/renewal, external evaluator traffic and a full Redis disaster restore remain unverified.
+
+### m7i-flex.large and the local two-CPU test
+
+[AWS's M7i specifications](https://aws.amazon.com/ec2/instance-types/m7i/) list 2 vCPUs, 8 GiB and a 40% performance baseline per vCPU for m7i-flex.large. AWS describes access to full CPU performance for a majority of the time. A busy two-minute window can have less compute available than two continuously available logical CPUs. The baseline corresponds to roughly 0.8 full-vCPU equivalents across both vCPUs as a planning reference. It is neither a hard ceiling nor a way to convert this local timing into an EC2 prediction.
+
+[EC2 Free Tier eligibility](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-free-tier-usage.html) lists m7i-flex.large. Verify your specific account, eligible AMI, remaining credits, plan expiration and total costs before launch. The credit-based Free plan ends at six months or credit exhaustion, whichever comes first. No account or billing information was checked.
+
+**Reproduction.** Use a fresh test project with its own secrets, volumes, TLS directory and unused loopback bindings. Keep the three Compose files in their original order. On a larger test machine, add one temporary file last with the following contents. This restricts the whole deployment to the same logical CPU pair, including the simulator executed inside api. The existing demo CPU and memory ceilings remain in force.
+
+```yaml
+services:
+  api: &pair {cpuset: "0-1"}
+  worker: *pair
+  postgres: *pair
+  redis: *pair
+  web: *pair
+  migrate: *pair
+  demo-api: *pair
+  demo-worker: *pair
+  demo-db: *pair
+  demo-redis: *pair
+  demo-migrate: *pair
+```
+
+Use this same project and file list for startup and both exec commands above. Verify HostConfig.CpusetCpus on all eleven containers and health on the nine running services. Start the default public demo in a fresh browser about 18 seconds into **each** workload. The demo uses six moving riders, 12 orders and 24 seconds of configured injection. Wait for completion and ask AI Support about one delivered order. Leave both environments running between workloads.
+
+**Measurement method, 24 December 2026.** This was Docker Desktop running Linux containers on a local machine. The engine reported 8,178,028,544 bytes (7.62 GiB) total shared with existing projects. The browser and host instrumentation ran outside the CPU pair. The pinned containers included Nginx, both APIs, both workers, both PostgreSQL and Redis instances, and the benchmark client inside the evaluator API. The two one-shot migrations were also pinned. The original demo limits remained enabled.
+
+Both runs used 100 moving riders, 20 customers, five restaurants, capacity two, seed 20261221, 85 seconds of scheduled injection and the full 40-second drain. Different latitudes isolated the cohorts. The simulator used the existing authenticated API workflow including signed payment, order transitions, location updates, offer acceptance, delivery and an SSE sample. The browser exercised HTTPS through Nginx with a local test certificate. The evaluator client ran over loopback. No deadlines, API contracts or workload sizes changed.
+
+Timing covers the earliest order creation through the latest persisted STATUS_DELIVERED event. Dispatch latency is the first offer timestamp minus STATUS_READY for each order, with discrete nearest-rank percentiles. Failed counts are retained jobs in both BullMQ failed sets after each run. The simulator checks capacity and counters at completion. A separate SQL check counts simultaneous reserved or occupied slots from accepted offer creation through assignment release, counting releases first at equal timestamps.
+
+Resource samples use cgroup v1 cpuacct.usage deltas and memory.usage_in_bytes across the nine running containers about every two seconds. One CPU equivalent means one full logical CPU over the interval. Percentages use both CPUs as 100%. Full-run averages include the drain. Memory includes charged file cache. Peak figures are the largest simultaneous samples and can miss shorter spikes. Host OS, browser, Docker daemon and other projects are excluded from these totals.
+
+| Local test, two shared logical CPUs | 200 orders | 300 orders |
+|---|---:|---:|
+| First creation to last delivery (SQL) | 89.016 s | 89.192 s |
+| Time remaining against 120 s | 30.984 s | 30.808 s |
+| Injection through READY | 84.638 s | 84.754 s |
+| Simulator elapsed including drain | 125 s | 125 s |
+| Dispatch p50 / p95 / p99 (ms) | 164 / 263 / 276 | 161 / 261 / 279 |
+| Paid / assigned / delivered within 120 s | 200 / 200 / 200 | 300 / 300 / 300 |
+| Duplicate assignments / capacity violations / counter mismatches | 0 / 0 / 0 | 0 / 0 / 0 |
+| Peak occupied or reserved slots per rider | 2 | 2 |
+| Failed dispatch jobs / failed expiry jobs | 0 / 0 | 0 / 0 |
+| Pending orders / expired offers / workflow errors | 0 / 0 / 0 | 0 / 0 / 0 |
+| Evaluator SSE deliveries sampled | 1 of 1 | 1 of 1 |
+| Full-run mean CPU equivalents (% of pair) | 0.446 (22.3%) | 0.501 (25.1%) |
+| Mean CPU equivalents while browser demo ran | 0.577 | 0.706 |
+| Peak two-second CPU equivalents (% of pair) | 0.922 (46.1%) | 1.420 (71.0%) |
+| Mean / peak sampled memory (MiB) | 536.4 / 574.5 | 607.0 / 637.0 |
+| Public demo delivered / requested | 12 / 12 | 12 / 12 |
+| Demo first creation to last delivery | 26.572 s | 26.864 s |
+| Demo dispatch p95 | 1,022 ms | 491 ms |
+
+There were 64 resource samples per service per run. Both simulator processes exited successfully. Each browser demo ran from roughly second 19 through second 47, received seven stream events and returned a grounded fallback answer for a delivered order. SQL found 500 accepted offers, 500 releases, no remaining active or reserved counters and 24 separately stored demo deliveries. No container restarted or was OOM-killed.
+
+**Decision.** Both local workloads passed without application tuning. Proceed to a controlled m7i-flex.large trial only after confirming plan coverage. The 300-order sample reached 1.42 local CPU equivalents, above the 0.8 baseline planning reference. A single run at each size cannot establish sustained Flex performance. Repeat both workloads on the candidate host with a concurrent demo, observe CPU and EBS behavior over multiple runs, and verify public HTTPS and authenticated SSE before claiming competition readiness on EC2.
 
 ## 6. Backup, update and shut down
 
