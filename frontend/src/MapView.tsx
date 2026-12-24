@@ -1,5 +1,6 @@
 import { useEffect } from "react";
-import { CircleMarker, MapContainer, Popup, TileLayer, useMap, useMapEvents } from "react-leaflet";
+import { CircleMarker, MapContainer, Popup, useMap, useMapEvents } from "react-leaflet";
+import { StreetTiles } from "./StreetTiles";
 import type { Point } from "./types";
 
 export interface MapPin {
@@ -37,13 +38,10 @@ function MapPicker({ onSelect }: { onSelect?: (point: Point) => void }) {
 export function MapView({ center, pins = [], onSelect, zoom = 13, className = "" }: MapViewProps) {
   return (
     <div className={`map-shell ${onSelect ? "map-pickable" : ""} ${className}`}>
-      <MapContainer center={[center.lat, center.lng]} zoom={zoom} scrollWheelZoom className="map-canvas">
+      <MapContainer center={[center.lat, center.lng]} zoom={zoom} maxZoom={19} scrollWheelZoom className="map-canvas">
         <MapCenter center={center} zoom={zoom} />
         <MapPicker onSelect={onSelect} />
-        <TileLayer
-          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-          url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-        />
+        <StreetTiles />
         {pins.map((pin) => (
           <CircleMarker
             key={pin.id}

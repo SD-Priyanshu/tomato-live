@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useState } from "react";
-import { CircleMarker, MapContainer, Polyline, TileLayer, Tooltip, useMap } from "react-leaflet";
+import { CircleMarker, MapContainer, Polyline, Tooltip, useMap } from "react-leaflet";
+import { StreetTiles } from "./StreetTiles";
 import type { Point } from "./types";
 import { api, ApiError, apiUrl } from "./api";
 import "./control.css";
@@ -104,11 +105,8 @@ function FleetMap({
   const c = run?.config ?? config;
   return (
     <div className="cc-map">
-      <MapContainer center={[c.lat, c.lng]} zoom={13} scrollWheelZoom={false} className="cc-city">
-        <TileLayer
-          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-          url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
-        />
+      <MapContainer center={[c.lat, c.lng]} zoom={13} maxZoom={19} scrollWheelZoom={false} className="cc-city">
+        <StreetTiles />
         <Zoom center={c} />
         {run?.shops?.map((s, i) => (
           <CircleMarker
@@ -189,7 +187,15 @@ function FleetMap({
 const pages = ["Simulation", "Test Scenarios", "AI Support"];
 const base = "/api/control/demo";
 const remote = !!import.meta.env.VITE_API_BASE_URL;
-const orderRate = remote ? 2 : 10;
+const orderRate = 2;
+const fields = [
+  ["riders", "Riders", 10],
+  ["orders", "Orders", 20],
+  ["restaurants", "Restaurants", 4],
+  ["customers", "Customers", 10],
+  ["capacity", "Rider capacity", 2],
+  ["duration", "Duration (seconds)", 90],
+] as const;
 let session = sessionStorage.getItem("tomato-demo") || "";
 function request<T>(path: string, body?: unknown) {
   return api<T>(base + path, undefined, {
@@ -427,14 +433,6 @@ export function Control() {
       wait(false);
     }
   }
-  const fields = [
-    ["riders", "Riders", remote ? 10 : 100],
-    ["orders", "Orders", remote ? 20 : 300],
-    ["restaurants", "Restaurants", remote ? 4 : 20],
-    ["customers", "Customers", remote ? 10 : 100],
-    ["capacity", "Rider capacity", 2],
-    ["duration", "Duration (seconds)", remote ? 90 : 300],
-  ] as const;
   const stop = (
     <button
       disabled={pending || !overview?.active}
@@ -495,14 +493,18 @@ export function Control() {
             <section>
               <h1>Delivery simulation</h1>
               <form
+                noValidate
                 onSubmit={(e) => {
                   e.preventDefault();
+                  for (const [key, label, max] of fields) {
+                    const value = config[key];
+                    if (!Number.isInteger(value) || value < 1 || value > max)
+                      return warn(label + " must be a whole number from 1 to " + max + ".");
+                  }
                   if (config.orders > orderRate * config.duration)
                     return warn(
                       "Allow at least " + Math.ceil(config.orders / orderRate) + " seconds for these orders.",
                     );
-                  if (Math.ceil(config.orders / config.customers) * 1.05 > 115 + 1.8 * config.duration)
-                    return warn("Increase the customer count or duration to stay within the order limit.");
                   void send("/runs", {
                     config: { ...config, rate: Math.max(0.01, config.orders / config.duration) },
                   });
@@ -511,11 +513,14 @@ export function Control() {
                 <div className="inputs">
                   {fields.map(([key, label, max]) => (
                     <label key={key}>
-                      {label}
+                      {label} <small id={key + "-range"}>(1–{max})</small>
                       <input
+                        aria-label={label}
+                        aria-describedby={key + "-range"}
                         required
                         disabled={busy}
                         type="number"
+                        step={1}
                         min={1}
                         max={max}
                         value={config[key] || ""}

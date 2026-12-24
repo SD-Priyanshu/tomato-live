@@ -55,7 +55,7 @@ The control API uses the same root LLM settings as the standard API. The older C
 
 ### Running and reading a simulation
 
-- Choose 1 to 100 riders, 1 to 300 orders, 1 to 20 restaurants, 1 to 100 customers, capacity 1 or 2, and a duration of 1 to 300 seconds. Allow at least one second per ten orders. The simulator spaces order starts across the interval and can finish deliveries afterwards.
+- In the public dashboard, choose 1–10 riders, 1–20 orders, 1–4 restaurants, 1–10 customers, capacity 1–2 and a duration of 1–90 seconds. Use whole numbers and allow at least one second per two orders. Deliveries can finish afterwards. The separate evaluator benchmarks still support 100 riders and 300 orders.
 - Watch the map and order activity. Select a destination or order to see its events and ETA. Assigned is cumulative. Waiting counts unfinished orders without an assignment. Dispatch latency measures the 95th percentile from restaurant readiness to first offer.
 - The 21 tests include offline riders and ignored offers. Their timeouts are real. Only one workload runs at once. Technical Details contains request paths and results.
 - Stop prevents further injection, permits in-flight operations to settle and retires only that run's actors. The report freezes before cleanup. Unfinished pre-pickup orders are cancelled via restaurant APIs. Already picked-up orders are completed via rider APIs. An incomplete or stopped run can therefore show pending orders in its saved report.
@@ -71,6 +71,8 @@ npm install --prefix "$env:TEMP\tomato-browser" playwright-core --no-audit --no-
 $env:NODE_PATH = "$env:TEMP\tomato-browser\node_modules"
 node backend/scripts/verify-browser.mjs
 ```
+
+For an isolated local HTTPS rehearsal of the AWS stack, run `node backend/scripts/verify-public-demo.mjs` with the same browser dependencies. Use `EVAL_ORIGIN=https://localhost` and `EC2_HTTPS_BIND=127.0.0.1:18445` in the test configuration. The script mocks all external tile requests, checks origin-only referrers and attribution, and runs the minimum and maximum simulations against the local demo API. It takes about two minutes and consumes two demo runs. Never point it at production.
 
 Use a separate shell for the normal development or evaluator instructions below. Do not reuse the sandbox COMPOSE_FILE, project name or database variables there.
 

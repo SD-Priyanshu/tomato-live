@@ -183,24 +183,16 @@ actions.post("/runs", rateLimit(hosted ? 4 : 30, 60, "control-start"), async (re
           ignore: 0,
           offline: 0,
         };
-  if (
-    res.locals.owner &&
-    (config.orders > 300 ||
-      config.duration > 300 ||
-      config.capacity > 2 ||
-      config.lat !== 28.6139 ||
-      config.lng !== 77.209 ||
-      config.offline ||
-      config.ignore)
-  )
-    throw new AppError(
-      400,
-      "DEMO_LIMIT",
-      "Use up to 300 orders, 300 seconds and two slots in the demo area.",
-    );
-  if (hosted && (config.orders > 20 || config.riders > 10 || config.customers > 10 ||
-      config.restaurants > 4 || config.duration > 90 || config.rate > 2))
-    throw new AppError(400, "DEMO_LIMIT", "Maximum 20 orders, 10 riders, 10 customers, 4 restaurants, 90 seconds and 2 orders/s.");
+  // The shared settings schema already requires positive integer counts and duration.
+  // Only the session-owned demo has these smaller limits, including the local demo.
+  if (res.locals.owner && "config" in input) {
+    if (config.lat !== 28.6139 || config.lng !== 77.209 || config.offline || config.ignore)
+      throw new AppError(400, "DEMO_LIMIT", "Use the demo area with all riders online and responding.");
+    if (config.riders > 10 || config.orders > 20 || config.restaurants > 4 ||
+        config.customers > 10 || config.capacity > 2 || config.duration > 90 || config.rate > 2)
+      throw new AppError(400, "DEMO_LIMIT",
+        "Use whole numbers for riders (1-10), orders (1-20), restaurants (1-4), customers (1-10), capacity (1-2) and seconds (1-90). Maximum 2 orders per second.");
+  }
   const r: Run = { ...newRun(config, name), sample: null };
   if (active || !(await redis.set(lock, r.id, "EX", 1800, "NX")))
     throw new AppError(409, "RUN_BUSY", "A simulation is already running");
