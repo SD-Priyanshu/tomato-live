@@ -130,6 +130,14 @@ Look for snapshot, location, ETA and heartbeat frames. Another customer should r
 
 ## 5. Reproduce the benchmarks
 
+### AWS production results, 25 December 2026
+
+On the Mumbai m7i-flex.large running `e9b7c75`, PostgreSQL confirmed 510 internal deliveries across three runs. The 200- and 300-order workloads finished in 89.213 and 90.043 seconds. Each 125-second script runtime includes the fixed 40-second completion window. The separate [public HTTPS verifier](backend/scripts/verify-production.mjs) passed 19 checks including live SSE, grounded support fallback and one further delivery. Live external LLM inference remains unverified.
+
+See [AWS test results](AWS_TEST_RESULTS.md) for all three commands, the PostgreSQL timing query, external PowerShell check and host snapshots. The historical local rehearsals below have separate measurements and limitations.
+
+### Internal benchmark commands
+
 Run only on an idle, authorized test installation before judging. Each command creates real synthetic records. Use distinct unused latitudes on repeats and let old rider locations expire. Do not run during official traffic. The generator inside the API container shares the VM and calls the same API over loopback. No credentials leave the container. It bypasses public HTTPS, so verify that separately.
 
 ```bash
@@ -171,7 +179,7 @@ Docker Desktop on Windows ran the Linux containers with about 7.6 GiB available 
 
 Both BullMQ failed sets were empty. A separate HTTPS test using a locally trusted test certificate delivered two signed orders and received the sampled SSE delivery through Nginx. Headless Edge completed 12 isolated demo deliveries with seven stream events and a grounded fallback answer. A foreign demo origin returned 403. HTTP redirection, ACME test-file serving, Swagger, OpenAPI and readiness passed. Both migration services exited successfully and nine persistent services became healthy. A stop/start retained all 502 evaluator-side orders and 12 demo orders. A main database dump restored into a separate empty database with 502 orders.
 
-Real EC2 scheduling, EBS behavior, Ubuntu boot, public DNS, real certificate issuance/renewal, external evaluator traffic and a full Redis disaster restore remain unverified.
+This local rehearsal left real EC2 scheduling, EBS behavior, Ubuntu boot, public DNS, real certificate issuance/renewal, external evaluator traffic and a full Redis disaster restore unverified.
 
 ### m7i-flex.large and the local two-CPU test
 
@@ -229,7 +237,7 @@ Resource samples use cgroup v1 cpuacct.usage deltas and memory.usage_in_bytes ac
 
 There were 64 resource samples per service per run. Both simulator processes exited successfully. Each browser demo ran from roughly second 19 through second 47, received seven stream events and returned a grounded fallback answer for a delivered order. SQL found 500 accepted offers, 500 releases, no remaining active or reserved counters and 24 separately stored demo deliveries. No container restarted or was OOM-killed.
 
-**Decision.** Both local workloads passed without application tuning. Proceed to a controlled m7i-flex.large trial only after confirming plan coverage. The 300-order sample reached 1.42 local CPU equivalents, above the 0.8 baseline planning reference. A single run at each size cannot establish sustained Flex performance. Repeat both workloads on the candidate host with a concurrent demo, observe CPU and EBS behavior over multiple runs, and verify public HTTPS and authenticated SSE before claiming competition readiness on EC2.
+**Local decision, 24 December 2026.** Both local workloads passed without application tuning. Proceed to a controlled m7i-flex.large trial only after confirming plan coverage. The 300-order sample reached 1.42 local CPU equivalents, above the 0.8 baseline planning reference. A single run at each size cannot establish sustained Flex performance. Repeat both workloads on the candidate host with a concurrent demo, observe CPU and EBS behavior over multiple runs, and verify public HTTPS and authenticated SSE before claiming competition readiness on EC2.
 
 ## 6. Backup, update and shut down
 

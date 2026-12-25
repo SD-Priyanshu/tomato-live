@@ -78,9 +78,9 @@ Use a separate shell for the normal development or evaluator instructions below.
 
 ## Status and URLs
 
-- API base URL: not deployed
-- OpenAPI UI: `http://localhost:3000/docs`
-- OpenAPI JSON: `http://localhost:3000/openapi.json`
+- AWS production site and API origin verified 25 December 2026: [Tomato Live](https://tomato-live.duckdns.org) · [Swagger UI](https://tomato-live.duckdns.org/docs/) · [OpenAPI JSON](https://tomato-live.duckdns.org/openapi.json)
+- Local OpenAPI UI: `http://localhost:3000/docs`
+- Local OpenAPI JSON: `http://localhost:3000/openapi.json`
 - Latest local verification and release gates are in [PRE_DEPLOYMENT_AUDIT.md](./PRE_DEPLOYMENT_AUDIT.md).
 - Architecture and invariants: [ARCHITECTURE.md](./ARCHITECTURE.md)
 - AI assistance record: [AI_USAGE_LOG.md](./AI_USAGE_LOG.md)
@@ -210,9 +210,13 @@ The k6 scenario drives 100 rider virtual users and 300 order workflows over 120 
 
 ## Deployment
 
+The [AWS deployment guide](AWS_DEPLOYMENT.md) covers the isolated evaluator and public demo stacks. On 25 December 2026, revision `e9b7c75` delivered all 510 internal benchmark orders on one Mumbai EC2 m7i-flex.large. The 200- and 300-order runs completed delivery in 89.213 and 90.043 seconds respectively. Both scripts ran for 125 seconds including a fixed completion window.
+
+The separate public HTTPS verification passed all 19 checks and delivered one additional order, bringing the total to 511. Grounded AI support fallback passed. Live external LLM inference remains unverified. See [AWS test results and reproduction commands](AWS_TEST_RESULTS.md).
+
 For the free Render configuration, follow [RENDER_DEPLOYMENT.md](RENDER_DEPLOYMENT.md) and review the [resource-constrained results](RENDER_TESTS.md). The hosted API and worker run as separate processes in one Docker service. The frontend is a Static Site. Portfolio mode enables a bounded cross-origin dashboard. Competition mode reserves the backend for evaluator traffic. Check the shared workspace limits before provisioning anything.
 
-The backend Docker image runs as a non-root user and can serve independent API and worker processes. The frontend is a separate static Nginx image (`frontend/Dockerfile`); it contains no backend credentials and proxies `/api` (including SSE), health, and API docs to the API service. `docker compose up -d --build --wait` builds both images for the standard local stack; the API still performs the signed webhook verification. For production, run a persistent API and worker against private managed PostgreSQL and Redis, and serve the frontend behind HTTPS. Run `npm --prefix backend run db:migrate` as a release step, set required environment variables, set `CORS_ORIGIN` if the frontend is on a different origin, and configure ingress/proxy timeouts and buffering for SSE. `/api/payments/mock` returns 404 in production. No Stripe, Razorpay, or other payment-provider integration is included or required; the evaluator-facing signed webhook contract remains available with the configured secret. Set `ENABLE_EVAL_HOOKS=true` only for evaluation. Readiness checks database, Redis, and worker heartbeat; liveness checks only the API process. No deployment URL, paid resource, or live performance result is asserted here.
+The backend Docker image runs as a non-root user and can serve independent API and worker processes. The frontend is a separate static Nginx image (`frontend/Dockerfile`); it contains no backend credentials and proxies `/api` (including SSE), health, and API docs to the API service. `docker compose up -d --build --wait` builds both images for the standard local stack; the API still performs the signed webhook verification. For production, run a persistent API and worker against private managed PostgreSQL and Redis, and serve the frontend behind HTTPS. Run `npm --prefix backend run db:migrate` as a release step, set required environment variables, set `CORS_ORIGIN` if the frontend is on a different origin, and configure ingress/proxy timeouts and buffering for SSE. `/api/payments/mock` returns 404 in production. No Stripe, Razorpay, or other payment-provider integration is included or required; the evaluator-facing signed webhook contract remains available with the configured secret. Set `ENABLE_EVAL_HOOKS=true` only for evaluation. Readiness checks database, Redis, and worker heartbeat; liveness checks only the API process. For dated deployment measurements, see [AWS test results](AWS_TEST_RESULTS.md).
 
 ## Evaluation release and local verification
 
