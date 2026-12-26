@@ -4,6 +4,7 @@ import { Worker } from "bullmq";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { app } from "../../src/app";
+import { signToken } from "../../src/middleware/auth";
 import { env } from "../../src/config/env";
 import { prisma } from "../../src/infra/db/prisma";
 import { publishOutboxBatch } from "../../src/infra/outbox/relay";
@@ -26,7 +27,7 @@ function paymentSignature(
   return `t=${timestamp},v1=${digest}`;
 }
 
-type SseEvent = { name: string; data: Record<string, unknown> };
+type SseEvent = { id: string | undefined; name: string; data: Record<string, unknown> };
 type SseStream = {
   reader: ReadableStreamDefaultReader<Uint8Array>;
   decoder: TextDecoder;
@@ -43,7 +44,7 @@ async function nextSseEvent(stream: SseStream, name: string, timeoutMs = 5_000):
       const eventName = frame.match(/^event:\s*(.+)$/m)?.[1];
       const dataText = frame.match(/^data:\s*(.+)$/m)?.[1];
       if (eventName && dataText) {
-        stream.events.push({ name: eventName, data: JSON.parse(dataText) as Record<string, unknown> });
+        stream.events.push({ id: frame.match(/^id:\s*(\d+)/m)?.[1], name: eventName, data: JSON.parse(dataText) as Record<string, unknown> });
       }
     }
     const index = stream.events.findIndex((event) => event.name === name);
@@ -335,6 +336,28 @@ describe("PostgreSQL and Redis integration", () => {
     await request(app).post("/api/payments/webhook").send({ text: "x".repeat(70000) }).expect(413);
   });
 
+  it("keeps offline support scoped to the owner and exposes executed tools only to admins", async () => {
+    const { body: order } = await createOrder();
+    const admin = signToken({ id: randomUUID(), role: "ADMIN" });
+    const ask = (token: string, question: string) => request(app).post("/api/support/ask")
+      .set("Authorization", "Bearer " + token).set("X-Control-Trace", "1")
+      .send({ order_id: order.id, question });
+    for (const question of ["Where is my order?", "Why is it late?"]) {
+      await ask(actors.customers[1]!.token, question).expect(403);
+      const owner = await ask(actors.customers[0]!.token, question).expect(200);
+      expect(owner.body).toMatchObject({
+        order_id: order.id, mode: "fallback", status: "PLACED", delay_reason: "PAYMENT_PENDING", eta_seconds: null
+      });
+      expect(owner.body.tools).toBeUndefined();
+      const trace = await ask(admin, question).expect(200);
+      expect(trace.body.tools).toEqual(question.startsWith("Where")
+        ? ["get_order_status", "get_rider_location", "get_order_eta", "classify_delay_reason"]
+        : ["classify_delay_reason", "get_order_status", "get_order_eta"]);
+    }
+    const delays = await request(app).get("/api/ops/delays").set("Authorization", "Bearer " + admin).expect(200);
+    expect(delays.body.counts.PAYMENT_PENDING).toBeGreaterThan(0);
+  });
+
   it("grounds provider tool results and rejects invented text and foreign arguments", async () => {
     const order = await createOrder();
     const ask = (i = 0) => request(app).post("/api/support/ask").set("Authorization", "Bearer " + actors.customers[i]!.token)
@@ -421,6 +444,124 @@ describe("PostgreSQL and Redis integration", () => {
     }
   });
 
+  async function readyFixture() {
+    const order = await prisma.order.create({ data: {
+      restaurantId: actors.restaurants[0]!.id, customerId: actors.customers[0]!.id,
+      total: 500, paymentStatus: "PAID", status: "READY", deliveryLat: 28.615, deliveryLng: 77.211
+    } });
+    createdIds.push(order.id);
+    return order.id;
+  }
+
+  async function positionRider(index: number, lat: number) {
+    const rider = actors.riders[index]!;
+    await request(app).post("/api/riders/" + rider.id + "/location")
+      .set("Authorization", "Bearer " + rider.token).send({ lat, lng: 77.208 }).expect(200);
+    return rider;
+  }
+
+  async function releaseFixtures(ids: string[]) {
+    for (const id of ids) {
+      await request(app).post("/api/orders/" + id + "/status")
+        .set("Authorization", "Bearer " + actors.restaurants[0]!.token)
+        .send({ status: "CANCELLED", reason: "test cleanup" }).expect(200);
+    }
+    const riders = actors.riders.map(r => r.id);
+    await redis.zrem(geoKey, ...riders);
+    await redis.zrem(seenKey, ...riders);
+  }
+
+  it("reserves only the last rider slot when distinct READY orders compete", async () => {
+    const ids = await Promise.all([readyFixture(), readyFixture()]);
+    const rider = await positionRider(0, 28.612);
+    const previous = env.OFFER_TTL_SECONDS;
+    env.OFFER_TTL_SECONDS = 30;
+    try {
+      await Promise.all(ids.map(dispatchOrder));
+      const offers = await prisma.offer.findMany({ where: { orderId: { in: ids }, state: "PENDING" } });
+      expect(offers).toHaveLength(1);
+      expect(offers[0]!.riderId).toBe(rider.id);
+      const counters = () => prisma.rider.findUniqueOrThrow({ where: { id: rider.id } });
+      expect(await counters()).toMatchObject({ capacity: 1, activeCount: 0, reservedCount: 1 });
+      await request(app).post("/api/riders/" + rider.id + "/offers/" + offers[0]!.id + "/accept")
+        .set("Authorization", "Bearer " + rider.token).expect(200);
+      await dispatchOrder(ids.find(id => id !== offers[0]!.orderId)!);
+      expect(await counters()).toMatchObject({ activeCount: 1, reservedCount: 0 });
+      expect(await prisma.assignment.count({ where: { orderId: { in: ids } } })).toBe(1);
+    } finally {
+      env.OFFER_TTL_SECONDS = previous;
+      await releaseFixtures(ids);
+    }
+  });
+
+  it("expires once and hands off to the next eligible rider", async () => {
+    const id = await readyFixture();
+    const first = await positionRider(0, 28.612);
+    const second = await positionRider(1, 28.619);
+    const previous = env.OFFER_TTL_SECONDS;
+    env.OFFER_TTL_SECONDS = 30;
+    try {
+      await dispatchOrder(id);
+      const offer = await prisma.offer.findFirstOrThrow({ where: { orderId: id } });
+      expect(offer.riderId).toBe(first.id);
+      await prisma.offer.update({ where: { id: offer.id }, data: { expiresAt: new Date(0) } });
+      await Promise.all([expireOffer(offer.id), expireOffer(offer.id)]);
+      const retries = await prisma.outbox.findMany({ where: {
+        type: "DISPATCH_RETRY", payload: { path: ["order_id"], equals: id }
+      } });
+      expect(retries).toHaveLength(1);
+      expect(retries[0]!.payload).toMatchObject({ order_id: id, delay_ms: 0 });
+      await dispatchOrder(id);
+      const replacement = await prisma.offer.findFirstOrThrow({ where: { orderId: id, state: "PENDING" } });
+      expect(replacement.riderId).toBe(second.id);
+      await request(app).post("/api/riders/" + first.id + "/offers/" + offer.id + "/accept")
+        .set("Authorization", "Bearer " + first.token).expect(409);
+      await request(app).post("/api/riders/" + second.id + "/offers/" + replacement.id + "/accept")
+        .set("Authorization", "Bearer " + second.token).expect(200);
+      expect(await prisma.rider.findUnique({ where: { id: first.id } })).toMatchObject({ reservedCount: 0, activeCount: 0 });
+      expect(await prisma.assignment.findUnique({ where: { orderId: id } })).toMatchObject({ riderId: second.id });
+    } finally {
+      env.OFFER_TTL_SECONDS = previous;
+      await releaseFixtures([id]);
+    }
+  });
+
+  it("replays only missed versions before the SSE snapshot after Last-Event-ID", async () => {
+    const { body } = await createOrder();
+    const server = app.listen(0, "127.0.0.1");
+    const customer = "Bearer " + actors.customers[0]!.token;
+    try {
+      await new Promise<void>(resolve => server.once("listening", resolve));
+      const address = server.address();
+      if (!address || typeof address === "string") throw new Error("Missing test port");
+      const connect = async (last?: string): Promise<SseStream> => {
+        const response = await fetch("http://127.0.0.1:" + address.port + "/api/orders/" + body.id + "/track", {
+          headers: { authorization: customer, ...(last ? { "Last-Event-ID": last } : {}) },
+          signal: AbortSignal.timeout(8000)
+        });
+        expect(response.status).toBe(200);
+        return { reader: response.body!.getReader(), decoder: new TextDecoder(), pending: "", events: [] };
+      };
+      await request(app).post("/api/payments/mock").set("Authorization", customer).send({ order_id: body.id }).expect(200);
+      const initial = await connect();
+      const snapshot = await nextSseEvent(initial, "snapshot");
+      await initial.reader.cancel();
+      expect(snapshot.id).toBe(String(snapshot.data.version));
+      await request(app).post("/api/orders/" + body.id + "/status")
+        .set("Authorization", "Bearer " + actors.restaurants[0]!.token).send({ status: "ACCEPTED" }).expect(200);
+      const resumed = await connect(snapshot.id);
+      const missed = await nextSseEvent(resumed, "status");
+      expect(missed.id).toBe(String(Number(snapshot.id) + 1));
+      expect(missed.data).toMatchObject({ order_id: body.id, status: "ACCEPTED" });
+      expect(resumed.events).toHaveLength(0);
+      expect((await nextSseEvent(resumed, "snapshot")).id).toBe(missed.id);
+      await resumed.reader.cancel();
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+  });
+
   it("compares surge on and off, stale riders and a dense GEO index", async () => {
     const [a,b]=[actors.riders[0]!,actors.riders[1]!];
     const restaurantId = actors.restaurants[0]!.id;
@@ -453,6 +594,12 @@ describe("PostgreSQL and Redis integration", () => {
       expect(await prisma.offer.count({where:{orderId:id}})).toBe(0);
       await place(a,0.011);
       await place(b,-0.0114);
+      // A is ~44 m closer but has two waiting orders in 2 km for one slot.
+      // B has one order for one slot. A's 100 m penalty reverses the choice.
+      expect(scarcityPenalty(2, 1, 0, false)).toBe(0);
+      expect(scarcityPenalty(2, 1, 0, true)).toBe(0.1);
+      expect(scarcityPenalty(1, 1, 0, true)).toBe(0);
+      expect(scarcityPenalty(2, 1, 60000, true)).toBe(0);
       for(const enabled of [false,true]){
         env.ENABLE_SURGE=enabled;
         await dispatchOrder(id);

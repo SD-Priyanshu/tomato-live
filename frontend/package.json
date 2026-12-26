@@ -5,6 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0",
+    "lint": "node ../backend/node_modules/eslint/bin/eslint.js --config ../backend/eslint.config.mjs src tests",
+    "typecheck": "tsc --noEmit",
+    "test": "node ../backend/node_modules/vitest/vitest.mjs run tests",
     "build": "tsc -b && vite build",
     "preview": "vite preview --host 0.0.0.0"
   },

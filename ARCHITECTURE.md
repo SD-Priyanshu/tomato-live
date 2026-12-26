@@ -28,20 +28,24 @@ The API and worker are separate processes from the same Node image. PostgreSQL i
 ```mermaid
 stateDiagram-v2
   [*] --> PLACED
-  PLACED --> ACCEPTED: Restaurant + PAID
-  ACCEPTED --> READY: Restaurant
-  READY --> PICKED_UP: Assigned rider
-  PICKED_UP --> DELIVERED: Assigned rider
-  PLACED --> CANCELLED: Customer
-  ACCEPTED --> CANCELLED: Restaurant/admin
-  READY --> CANCELLED: Restaurant/admin
+  PLACED --> ACCEPTED: Restaurant owner or admin after payment
+  ACCEPTED --> READY: Restaurant owner or admin
+  READY --> PICKED_UP: Assigned rider or admin with assignment
+  PICKED_UP --> DELIVERED: Assigned rider or admin
+  PLACED --> CANCELLED: Customer owner, restaurant owner or admin
+  ACCEPTED --> CANCELLED: Restaurant owner or admin
+  READY --> CANCELLED: Restaurant owner or admin
 ```
 
 Payment (`PENDING`, `PAID`, `FAILED`, `REFUND_PENDING`, `REFUNDED`) is separate. A paid cancellation requires a refund and enters `REFUND_PENDING`; no external refund processor exists. Repeated same-status requests return current state without duplicate history or counter effects. Other invalid transitions are 409.
 
 Amounts are integer minor units end-to-end. Order totals are calculated from active menu prices in PostgreSQL and immutable price snapshots are copied to `order_items`.
 
+Restaurant and admin cancellations require a nonblank reason. The owning customer can cancel only before acceptance. Cancellation and pickup compete for the same order lock.
+
 ## Data integrity and transaction rules
+
+Each evaluator actor request creates fresh user IDs, restaurant IDs, rider IDs and tokens. Evaluator runs share one geographic rider index and demand pool. Requests in overlapping areas can compete for the same riders. For independent comparisons, use separate disposable services or geographically distant cohorts. The AWS public demo has its own PostgreSQL, Redis, worker, API and signing configuration.
 
 Prisma's schema is in `backend/prisma/schema.prisma`; `backend/prisma/migrations/20261221000000_init/migration.sql` adds the partial indexes and checks Prisma cannot represent.
 
@@ -95,6 +99,8 @@ The webhook route uses a 64 KiB route-specific raw parser before JSON parsing. I
 The evaluator-specified `whsec_aiopen_r2_test` belongs in the hosting environment only. It is intentionally public/test-only, must not be used in production, and is not committed in this repository.
 
 ## Grounded support
+
+Hosted support runs with external inference disabled. After ownership checks, deterministic routing runs the same named handlers as the provider adapter against one SQL/Redis snapshot. Status, ETA and delay classification populate the required response fields. Delay and ETA questions lead with the relevant result. Location questions also invoke the location handler, which withholds stale or terminal coordinates. Only an admin requesting a trace sees the executed tool names. The response stays in fallback mode. Live external inference remains unverified.
 
 Support ownership is verified before any model request. The optional OpenAI-compatible adapter is limited to four read-only functions (`get_order_status`, `get_rider_location`, `get_order_eta`, `classify_delay_reason`) bound to the already-authorized order. There is no model-controlled SQL, arbitrary order ID, or write tool. The answer's status, ETA, and reason are rendered from server-computed facts; provider failure returns the same verified facts with `mode: "fallback"`. Delay classification distinguishes observed state from inferred evidence and never invents traffic/weather.
 

@@ -78,6 +78,27 @@ Use a separate shell for the normal development or evaluator instructions below.
 
 ## Status and URLs
 
+### Feature status on 26 December 2026
+
+All rows below are implemented. Local verification covers the working tree. Production evidence comes from the [25 December AWS report](AWS_TEST_RESULTS.md) for revision `e9b7c75`. The new support routing and OpenAPI changes have only been tested locally.
+
+| Requirement | Local verification | Production evidence |
+|---|---|---|
+| M1 JWT roles, validation, API docs | Role and ownership checks, malformed requests, Swagger schema tests passed | Partial. JWT workflow and docs passed, updated schemas pending deployment |
+| M2 State machine and idempotency | Concurrent creation, replay, transitions and cancellation race passed | Creation replay and delivery sequence verified |
+| M3 Rider location | GEO bounds, stale exclusion and 100 moving riders passed | Moving riders verified, offline boundary only checked locally here |
+| M4 Async dispatch | Final-slot race, expiry handoff and 300 deliveries passed | 300 deliveries in 90.043 s with zero observed duplicates or capacity violations |
+| M5 SSE and ETA | Snapshot, ownership, live updates and Last-Event-ID replay passed | Partial. Live tracking verified, reconnect tested locally |
+| M6 Signed payments | Forgery, stale signature, replay, amount and paid gate checked | Signed payment and replay verified |
+| M7 Support and ops | Deterministic named tools, access denial and mocked provider tested. Ops classification implemented | Partial. Earlier grounded fallback verified. External LLM inference disabled and unverified |
+| M8 Engineering | Clean installs, builds, lint, types, unit and integration checks | Previous HTTPS run passed 19/19. Updated CI awaits a remote run |
+| G1 and G2 | Dispatch race suite and simulator with 200/100 defaults and 300-order evaluation option | Both 200/100 and 300/100 workloads verified |
+| Bonus batching | Two-order stop sequence and capacity verified | No separate live assertion |
+| Bonus surge | Distance ordering and scarcity adjustment verified on/off | No separate live assertion |
+| Bonus distributed rate limits | Shared Redis bucket verified across two local processes during audit | No separate live assertion |
+
+The 26 December local run delivered 300/300 with 100 moving riders in **90.141 s** by database timestamps. No duplicate assignments, capacity violations, counter mismatches or workflow errors were observed. The CLI took 126 s including its fixed completion window. Use an isolated local API and worker, set `DURATION_SECONDS=85`, and run `npm --prefix backend run simulate -- --evaluation --all-moving`. Use the timing SQL in the AWS report against the matching local cohort.
+
 - AWS production site and API origin verified 25 December 2026: [Tomato Live](https://tomato-live.duckdns.org) · [Swagger UI](https://tomato-live.duckdns.org/docs/) · [OpenAPI JSON](https://tomato-live.duckdns.org/openapi.json)
 - Local OpenAPI UI: `http://localhost:3000/docs`
 - Local OpenAPI JSON: `http://localhost:3000/openapi.json`
@@ -141,7 +162,7 @@ These accounts are for local API testing only. The seed aborts in production. Th
 
 ## Evaluation hook and fixture menu
 
-The actor hook is disabled by default. Set `ENABLE_EVAL_HOOKS=true` for a test deployment. It creates fresh isolated actors per call and does not reset existing data:
+The actor hook is disabled by default. Set `ENABLE_EVAL_HOOKS=true` for a test deployment. Each call creates fresh identities and leaves existing records intact. Evaluator actors share the same rider pool and demand calculations. Overlapping geographic cohorts may compete for offers. Use separate disposable services for strict isolation or widely separated locations for benchmark cohorts. AWS routes public demo traffic to separate services and data stores.
 
 ```powershell
 $body = '{"riders":100,"restaurants":5,"customers":20,"near":{"lat":28.6139,"lng":77.209},"rider_capacity":2}'
@@ -169,7 +190,7 @@ API clients can use `GET /api/restaurants` for active menus and `GET /api/orders
 3. The owning restaurant changes status to `ACCEPTED`, then `READY`. Acceptance before payment is rejected. READY is committed with an outbox event and dispatch work is asynchronous.
 4. A rider client sends `POST /api/riders/:id/location`, polls `GET /api/riders/:id/offers`, then accepts a live offer at `POST /api/riders/:id/offers/:offerId/accept`. The dashboard simulator targets a five-second ping cycle. Offer deadlines are database-clock based; the default is 30 seconds. The assigned rider changes the order to `PICKED_UP`, then `DELIVERED`.
 5. The owning customer opens `GET /api/orders/:id/track` as an SSE stream. Use an HTTP fetch stream for bearer authentication (native `EventSource` cannot set Authorization). Events include a snapshot, versioned status updates, rider locations, ETA estimates, stale-location notices and delivery.
-6. `POST /api/support/ask` accepts `{ "order_id": "...", "question": "..." }`. It uses read-only, actor-scoped tools when a compatible LLM endpoint is configured; otherwise it returns a clearly labelled deterministic fallback based on order and rider records.
+6. `POST /api/support/ask` accepts `{ "order_id": "...", "question": "..." }`. The offline router calls `get_order_status`, `get_order_eta` and `classify_delay_reason` for the response fields and `get_rider_location` for location questions. It answers from authorized records with `mode: "fallback"`. External inference remains disabled and unverified.
 
 All prices and webhook amounts use the same integer minor-unit representation. No currency conversion is performed. Cancellation of a paid order sets `REFUND_PENDING`; an external refund provider is not implemented.
 
@@ -180,6 +201,8 @@ See [.env.example](./.env.example). `ENABLE_BATCHING`, `ENABLE_SURGE`, and `ENAB
 The LLM integration expects an OpenAI-compatible `/chat/completions` endpoint configured by `LLM_BASE_URL`, `LLM_API_KEY`, and `LLM_MODEL`. Never send customer addresses or credentials to a provider. No live provider call is claimed unless its credentials are configured and the deployment is tested.
 
 ## Scripts and checks
+
+Install both lockfiles with `npm --prefix backend ci` and `npm --prefix frontend ci`. Frontend checks reuse the backend ESLint and Vitest installations. Run `npm --prefix frontend run lint`, `npm --prefix frontend run typecheck`, `npm --prefix frontend test` and `npm --prefix frontend run build`. The frontend build itself only needs frontend dependencies.
 
 ```text
 npm --prefix backend run dev                 API development server

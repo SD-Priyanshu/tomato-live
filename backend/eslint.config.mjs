@@ -7,6 +7,10 @@ export default tseslint.config(
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
+    files: ["scripts/verify-production.mjs"],
+    languageOptions: { globals: globals.node }
+  },
+  {
     files: ["**/*.ts"],
     languageOptions: { globals: { ...globals.node, ...globals.vitest } },
     rules: { "@typescript-eslint/no-explicit-any": "error" }

@@ -90,6 +90,27 @@ async function loadFacts(orderId: string): Promise<Facts> {
   };
 }
 
+// Both paths operate on one authorized snapshot. No tool accepts a caller-supplied ID.
+export const supportTools = {
+  get_order_status: (f: Facts) => ({
+    order_id: f.order_id, status: f.status, payment_status: f.payment_status,
+    rider_assigned: f.rider_id !== null, created_at: f.created_at, updated_at: f.updated_at
+  }),
+  get_rider_location: (f: Facts) => ({
+    order_id: f.order_id, ...f.rider_location, location_stale: f.rider_location?.location_stale ?? true
+  }),
+  get_order_eta: (f: Facts) => ({
+    order_id: f.order_id, eta_seconds: f.eta_seconds, computed_at: f.as_of,
+    assumptions: "1.25 road-distance multiplier, 20 km/h baseline"
+  }),
+  classify_delay_reason: (f: Facts) => ({
+    order_id: f.order_id, delay_reason: f.delay_reason,
+    evidence: { status: f.status, payment_status: f.payment_status },
+    uncertainty: "Traffic and weather are not observed."
+  })
+};
+
+type Tool = keyof typeof supportTools;
 const toolDefinitions = [
   ["get_order_status", "Return status and payment state for the authorized order."],
   ["get_rider_location", "Return the assigned rider location and freshness for the authorized order."],
@@ -140,20 +161,10 @@ async function callProvider(question: string, facts: Facts): Promise<{reply:stri
   });
   const calls = first.choices[0]!.message.tool_calls ?? [];
   if (calls.length < 1 || calls.length > 4) throw new Error("Provider did not return a bounded tool call");
-  const allowed = new Set(["get_order_status", "get_rider_location", "get_order_eta", "classify_delay_reason"]);
   const toolMessages = calls.map((call) => {
-    if (!allowed.has(call.function.name)) throw new Error("Provider requested an unsupported tool");
+    if (!Object.hasOwn(supportTools, call.function.name)) throw new Error("Provider requested an unsupported tool");
     z.object({}).strict().parse(JSON.parse(call.function.arguments));
-    const toolResult = call.function.name === "get_order_status"
-      ? {
-        order_id: facts.order_id, status: facts.status, payment_status: facts.payment_status,
-        rider_assigned: facts.rider_id !== null, created_at: facts.created_at, updated_at: facts.updated_at
-      }
-      : call.function.name === "get_rider_location"
-        ? { order_id: facts.order_id, ...facts.rider_location, location_stale: facts.rider_location?.location_stale ?? true }
-        : call.function.name === "get_order_eta"
-          ? { order_id: facts.order_id, eta_seconds: facts.eta_seconds, computed_at: facts.as_of, assumptions: "1.25 road-distance multiplier, 20 km/h baseline" }
-          : { order_id: facts.order_id, delay_reason: facts.delay_reason, evidence: { status: facts.status, payment_status: facts.payment_status }, uncertainty: "Traffic and weather are not observed." };
+    const toolResult = supportTools[call.function.name as Tool](facts);
     return { role: "tool", tool_call_id: call.id, content: JSON.stringify(toolResult) };
   });
   const choices = [
@@ -178,12 +189,51 @@ async function callProvider(question: string, facts: Facts): Promise<{reply:stri
   return {reply,tools:calls.map(call=>call.function.name)};
 }
 
-function withDetails(answer: string, question: string, facts: Facts): string {
+function wantsLocation(question: string) {
+  return /\b(location|coordinates|track|tracking|map)\b/i.test(question) ||
+    (/\b(rider|driver|courier|delivery partner)\b/i.test(question) && /\b(where|locate|position)\b/i.test(question));
+}
+
+type AnswerFacts = Pick<Facts, "status" | "payment_status" | "eta_seconds" | "delay_reason" | "rider_location">;
+
+function deterministicReply(question: string, snapshot: Facts) {
+  const tools: Tool[] = [];
+  function run<K extends Tool>(name: K): ReturnType<typeof supportTools[K]> {
+    tools.push(name);
+    return supportTools[name](snapshot) as ReturnType<typeof supportTools[K]>;
+  }
+
+  // The public envelope always includes status, ETA and reason. Route the
+  // primary question first, then fill any remaining fields exactly once.
+  const delayFirst = /\b(why|late|delay|delayed|overdue)\b/i.test(question);
+  const etaFirst = !delayFirst && /\b(eta|when|arrival|arrive|long|time)\b/i.test(question);
+  const reason = delayFirst ? run("classify_delay_reason") : undefined;
+  const eta = etaFirst ? run("get_order_eta") : undefined;
+  const status = run("get_order_status");
+  const includeLocation = wantsLocation(question) || /\bwhere\b.*\border\b/i.test(question);
+  const location = includeLocation ? run("get_rider_location") : undefined;
+  const facts: AnswerFacts = {
+    status: status.status,
+    payment_status: status.payment_status,
+    eta_seconds: (eta ?? run("get_order_eta")).eta_seconds,
+    delay_reason: (reason ?? run("classify_delay_reason")).delay_reason,
+    rider_location: location && !location.location_stale && location.lat != null && location.lng != null
+      ? { lat: location.lat, lng: location.lng, last_seen: location.last_seen ?? null, location_stale: false }
+      : null
+  };
+  const text = delayFirst
+    ? reasonText(facts) + " " + statusText(facts) + " Estimated delivery time: " + etaText(facts) + "."
+    : etaFirst
+      ? "Estimated delivery time: " + etaText(facts) + ". " + statusText(facts) + " " + reasonText(facts)
+      : answerFromFacts(facts);
+  return { answer: withDetails(text, question, facts, includeLocation), tools, facts };
+}
+
+function withDetails(answer: string, question: string, facts: AnswerFacts, includeLocation = wantsLocation(question)): string {
   if (/\b(pay|paid|payment|payments|refund|charged|charge|unpaid)\b/i.test(question)) {
     answer += " Payment status: " + facts.payment_status.toLowerCase().replaceAll("_", " ") + ".";
   }
-  if (/\b(location|coordinates|track|tracking|map)\b/i.test(question) ||
-      (/\b(rider|driver|courier|delivery partner)\b/i.test(question) && /\b(where|locate|position)\b/i.test(question))) {
+  if (includeLocation) {
     const location = facts.rider_location;
     answer += location && !location.location_stale
       ? " Rider last seen near " + location.lat.toFixed(3) + ", " + location.lng.toFixed(3) + " at " + location.last_seen + "."
@@ -192,16 +242,16 @@ function withDetails(answer: string, question: string, facts: Facts): string {
   return answer;
 }
 
-function statusText(facts: Facts): string {
+function statusText(facts: AnswerFacts): string {
   return "Your order is " + facts.status.toLowerCase().replaceAll("_", " ") + ".";
 }
-function etaText(facts: Facts): string {
+function etaText(facts: AnswerFacts): string {
   return facts.eta_seconds === null ? "currently unavailable" : "about " + Math.ceil(facts.eta_seconds / 60) + " minutes";
 }
-function reasonText(facts: Facts): string {
+function reasonText(facts: AnswerFacts): string {
   return facts.delay_reason === "NO_DELAY" ? "No active delay is indicated." : "Current dispatch assessment: " + facts.delay_reason.toLowerCase().replaceAll("_", " ") + ".";
 }
-function answerFromFacts(facts: Facts): string {
+function answerFromFacts(facts: AnswerFacts): string {
   return statusText(facts) + " Estimated delivery time: " + etaText(facts) + ". " + reasonText(facts);
 }
 
@@ -228,7 +278,8 @@ supportRouter.post("/support/ask", rateLimit(RATE_LIMITS_PER_MINUTE.support, 60,
   }
   const facts = await loadFacts(input.order_id);
   let mode = "fallback";
-  let answer = withDetails(answerFromFacts(facts), input.question, facts);
+  let answer: string | undefined;
+  let resultFacts: AnswerFacts = facts;
   let tools:string[]=[];
   if (env.ENABLE_EXTERNAL_LLM && env.LLM_API_KEY && env.LLM_MODEL) {
     try {
@@ -240,12 +291,18 @@ supportRouter.post("/support/ask", rateLimit(RATE_LIMITS_PER_MINUTE.support, 60,
       req.log?.warn({ order_id: facts.order_id }, "Grounded support provider unavailable; using verified fallback");
     }
   }
+  if (answer === undefined) {
+    const result = deterministicReply(input.question, facts);
+    answer = result.answer;
+    tools = result.tools;
+    resultFacts = result.facts;
+  }
   res.json({
     answer,
     order_id: facts.order_id,
-    status: facts.status,
-    eta_seconds: facts.eta_seconds,
-    delay_reason: facts.delay_reason,
+    status: resultFacts.status,
+    eta_seconds: resultFacts.eta_seconds,
+    delay_reason: resultFacts.delay_reason,
     as_of: facts.as_of,
     mode,
     ...(req.actor!.role===Role.ADMIN && req.get("X-Control-Trace")==="1" ? {tools} : {})

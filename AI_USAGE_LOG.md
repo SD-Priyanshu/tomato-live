@@ -24,3 +24,17 @@ Codex simplified navigation, isolated the legacy workspaces, added bounded local
 ## 2026-12-23 | AI Support and pre-deployment verification
 
 Codex reviewed PROBLEM_STATEMENT.md, the reorganized repository and the simplified dashboard. Earlier support work added the opt-in inference guard, worker credential isolation, grounded payment and location replies, request timeouts and offline regressions. The final audit corrected evaluator configuration inheritance, service restarts, OpenAPI path parameters and Redis GEO bounds. Local testing included two isolated Docker projects, moving-rider workloads, real browser scenarios, synthetic payments, worker interruption and recovery. See [the audit](PRE_DEPLOYMENT_AUDIT.md) for measurements and limitations. External inference remained disabled. There was no deployment, commit, push or independent human sign-off.
+
+## 2026-12-24 | AWS deployment preparation
+
+Retrospective entry based on commits 146575a, ded0ce4 and e9b7c75. The work added separate AWS evaluator and demo services, documented a two-core rehearsal with concurrent demo traffic, and corrected map tiles and simulation limits. The repository records these changes but does not identify which individual deployment steps used AI assistance. No prompt transcript or manual sign-off is inferred.
+
+## 2026-12-25 | Production verification
+
+Retrospective entry based on e76d397 and [AWS_TEST_RESULTS.md](AWS_TEST_RESULTS.md). The changes added the HTTPS verifier and recorded production results for e9b7c75. The 200- and 300-order runs completed in 89.213 and 90.043 seconds. The separate HTTPS workflow passed 19 checks using grounded fallback. These are historical measurements. The extent of AI assistance during the original production run is undocumented.
+
+## 2026-12-26 | Independent audit and submission fixes
+
+Codex reviewed the competition brief, source, tests, Git history, public health and documentation. The audit identified a failing lint step, four public commit dates, incomplete OpenAPI schemas and missing deterministic tool execution. An isolated baseline delivered 300 orders in 89.741 seconds.
+
+At the user's request Codex scoped Node globals to the verifier, shared named read-only handlers between deterministic routing and the optional provider, expanded OpenAPI documentation, added authorization, schema, race, handoff, replay and frontend checks, and revised the submission documentation. A fresh isolated local benchmark delivered 300 orders with 100 moving riders in 90.141 seconds with no observed duplicates, capacity violations or workflow errors. External inference stayed disabled and remains unverified. Provider tests used mocks. No production writes, deployment, commit or push were performed during this work.

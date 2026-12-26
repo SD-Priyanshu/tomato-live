@@ -4,7 +4,7 @@ import { Role } from "@prisma/client";
 import { vi, expect, it, beforeEach, afterEach } from "vitest";
 import { signToken } from "../../src/middleware/auth";
 import { errorHandler } from "../../src/middleware/errors";
-import { supportRouter } from "../../src/modules/support/router";
+import { supportRouter, supportTools } from "../../src/modules/support/router";
 import { env } from "../../src/config/env";
 
 const db = vi.hoisted(() => ({
@@ -135,4 +135,38 @@ it("accepts a verified payment reply from the mock provider", async () => {
   const content = answer + " Payment status: paid.";
   db.provider.mockResolvedValueOnce(response({tool_calls:calls})).mockResolvedValueOnce(response({content}));
   expect((await ask("owner",Role.CUSTOMER,"Have I paid?")).body).toMatchObject({mode:"llm",answer:content});
+});
+
+it.each([
+  ["Where is my order?", "Your order is picked up.", true],
+  ["Why is it late?", "Current dispatch assessment: delivery in progress.", false],
+  ["When will it arrive?", "Estimated delivery time: about 5 minutes.", false],
+  ["Order status?", "Your order is picked up.", false]
+] as const)("executes authorized offline tools for %s", async (question, opening, location) => {
+  env.ENABLE_EXTERNAL_LLM = false;
+  const status = vi.spyOn(supportTools, "get_order_status");
+  const position = vi.spyOn(supportTools, "get_rider_location");
+  const eta = vi.spyOn(supportTools, "get_order_eta");
+  const reason = vi.spyOn(supportTools, "classify_delay_reason");
+  await ask("other", Role.CUSTOMER, question).expect(403);
+  for (const spy of [status, position, eta, reason]) expect(spy).not.toHaveBeenCalled();
+  const { body } = await ask("owner", Role.CUSTOMER, question).expect(200);
+  for (const spy of [status, eta, reason]) {
+    expect(spy).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ order_id: id }));
+  }
+  expect(position).toHaveBeenCalledTimes(location ? 1 : 0);
+  expect(body.answer.startsWith(opening)).toBe(true);
+  expect(body.answer.includes("0.000, 0.000")).toBe(location);
+  expect(body).toMatchObject({ mode: "fallback", status: "PICKED_UP", eta_seconds: 250 });
+  expect(body.tools).toBeUndefined();
+  expect(db.provider).not.toHaveBeenCalled();
+});
+
+it("renders the returned ETA instead of reading around the tool", async () => {
+  env.ENABLE_EXTERNAL_LLM = false;
+  const original = supportTools.get_order_eta;
+  vi.spyOn(supportTools, "get_order_eta").mockImplementation(f => ({ ...original(f), eta_seconds: 600 }));
+  const { body } = await ask("owner", Role.CUSTOMER, "ETA?").expect(200);
+  expect(body.eta_seconds).toBe(600);
+  expect(body.answer).toContain("about 10 minutes");
 });
