@@ -1,10 +1,32 @@
-# Tomato Live AWS verification, 25 December 2026
+# Tomato Live AWS verification
+
+## 26 December 2026 | Current deployment
+
+The deployment owner reported the following results for [c9f0b8c](https://github.com/SD-Priyanshu/tomato-live/commit/c9f0b8c). During the documentation review, anonymous checks independently confirmed the public GitHub revision, successful CI conclusion and HTTP 200 responses from the [site](https://tomato-live.duckdns.org/), [Swagger UI](https://tomato-live.duckdns.org/docs/), [OpenAPI document](https://tomato-live.duckdns.org/openapi.json), [liveness](https://tomato-live.duckdns.org/health/live) and [readiness](https://tomato-live.duckdns.org/health/ready). The review did not rerun production workflows.
+
+| Check | Result |
+|---|---|
+| [GitHub Actions CI #11](https://github.com/SD-Priyanshu/tomato-live/actions/runs/51914252237) | Passed in 56 s. 41 backend unit, 20 integration and 2 frontend tests passed. One external LLM test intentionally skipped |
+| AWS deployment | Four updated backend images built successfully. All nine containers healthy at verification |
+| Public API | HTTPS liveness and readiness passed. [Production verifier](backend/scripts/verify-production.mjs) passed 19/19 checks |
+| Swagger review | Order creation, evaluator actors, signed payment webhook, SSE tracking and support reviewed |
+| Browser access | Frontend verified in normal and incognito windows |
+| Live simulation | 12/12 deliveries with 6 riders in 27.2 s. Dispatch p95 was 1,005 ms. Zero duplicate assignments and zero capacity violations observed |
+| Batching | Compatible route passed. Incompatible destination and third order rejected |
+| Remaining-stop ETA | 164 s and 189 s, both matching independently calculated route sums |
+| Surge | Surge-aware assignment passed |
+| Rate limiting | 72 requests, 12 throttled, API recovered. The hosted scenario exercised one API instance |
+| Support | Grounded deterministic tool-backed fallback passed. External LLM inference remains disabled and unverified |
+
+An intermittent repeated-click UI concern could not be reproduced reliably. Its cause remains unknown. The live simulation covers a small workload. The 200- and 300-order AWS measurements below apply only to the earlier revision. No official score or bonus award is implied.
+
+## 25 December 2026 | Historical deployment
 
 **All 510 internal benchmark orders were assigned and delivered.** A separate public HTTPS check delivered one more order, bringing the day's total to **511 synthetic deliveries**. Both large workloads finished delivery within 120 seconds.
 
 The tested revision was `e9b7c75` on one AWS EC2 `m7i-flex.large` in Mumbai with 2 vCPUs, 8 GiB RAM, Ubuntu 24.04 and 40 GiB of gp3 storage. The evaluator and public demo ran in isolated stacks on that host. See the [public site](https://tomato-live.duckdns.org), [Swagger UI](https://tomato-live.duckdns.org/docs/) and [deployment runbook](AWS_DEPLOYMENT.md).
 
-## Internal evaluator benchmarks
+### Internal evaluator benchmarks
 
 The simulator shared the EC2 host with the application and called the evaluator API over loopback from the API container. These timings exclude the public HTTPS path.
 
@@ -35,13 +57,13 @@ The simulator shared the EC2 host with the application and called the evaluator 
 
 Dispatch measures READY to first offer. Acceptance measures the offer acceptance request. Workflow measures order creation through payment and restaurant readiness. Each run captured one successful SSE delivery sample. Redis reported zero failed jobs in both the dispatch and offer expiry queues.
 
-## Public HTTPS verification
+### Public HTTPS verification
 
 All five smoke endpoints returned HTTP 200 on both internal and public HTTPS checks. From outside AWS, [verify-production.mjs](backend/scripts/verify-production.mjs) passed **19 individual checks** over public HTTPS. This separate single-order run covered evaluator actors and JWT authentication, idempotent creation, signed competition payment and replay protection, restaurant transitions, rider location, dispatch, acceptance, pickup, delivery, live SSE updates and authorized retrieval.
 
 AI support returned a grounded fallback matching the delivered order. **Live external LLM inference remains unverified.** These observations establish neither an official competition score nor exhaustive production recovery coverage.
 
-## Host and container observations
+### Host and container observations
 
 After approximately 18 hours of uptime, all nine running containers were healthy. Each reported zero restarts and no out-of-memory termination.
 
@@ -55,7 +77,7 @@ After approximately 18 hours of uptime, all nine running containers were healthy
 
 These are before/after snapshots. Peak resource usage during the runs was not measured.
 
-## Reproduce the internal workloads
+## Reproduce the historical workload configuration
 
 ### Original small-test command
 
@@ -105,7 +127,7 @@ GROUP BY 1 ORDER BY 1;
 SQL
 ```
 
-## Reproduce the public HTTPS check
+## Reproduce the public HTTPS check with authorization
 
 From the repository root on an external machine with Node.js 22 or later, run this PowerShell command only when authorized to create one additional persistent synthetic order and its actors.
 

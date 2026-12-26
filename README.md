@@ -2,6 +2,8 @@
 
 Tomato Live is a TypeScript/Express modular-monolith backend for order creation, mock payment confirmation, restaurant state changes, concurrent rider dispatch, live rider location, SSE tracking, and grounded customer support. PostgreSQL is authoritative for orders and assignments; Redis provides rider GEO/freshness state, rate limiting, Pub/Sub, and BullMQ.
 
+[Live simulation](https://tomato-live.duckdns.org/) · [Swagger UI](https://tomato-live.duckdns.org/docs/) · [OpenAPI JSON](https://tomato-live.duckdns.org/openapi.json) · [Production verification](AWS_TEST_RESULTS.md)
+
 ## Repository layout
 
 Run the commands below from the repository root. Keep .env beside compose.yaml. The backend and Prisma CLI load it without overriding exported variables. Docker receives runtime configuration through Compose. The two image build contexts exclude the root environment files.
@@ -80,29 +82,32 @@ Use a separate shell for the normal development or evaluator instructions below.
 
 ### Feature status on 26 December 2026
 
-All rows below are implemented. Local verification covers the working tree. Production evidence comes from the [25 December AWS report](AWS_TEST_RESULTS.md) for revision `e9b7c75`. The new support routing and OpenAPI changes have only been tested locally.
+AWS revision [c9f0b8c](https://github.com/SD-Priyanshu/tomato-live/commit/c9f0b8c) was deployed on 26 December. [CI #11](https://github.com/SD-Priyanshu/tomato-live/actions/runs/51914252237) passed in 56 seconds. The test suites recorded 41 backend unit, 20 integration and 2 frontend passes. The optional external LLM test was intentionally skipped.
 
-| Requirement | Local verification | Production evidence |
+All four updated backend images built successfully. All nine containers were healthy. Public [liveness](https://tomato-live.duckdns.org/health/live) and [readiness](https://tomato-live.duckdns.org/health/ready) passed, as did **19/19 public HTTPS verifier checks**. The frontend worked in normal and incognito windows. An intermittent repeated-click concern could not be reproduced reliably. Its cause remains unknown.
+
+| Implemented feature | Local verification | AWS evidence on 26 December |
 |---|---|---|
-| M1 JWT roles, validation, API docs | Role and ownership checks, malformed requests, Swagger schema tests passed | Partial. JWT workflow and docs passed, updated schemas pending deployment |
-| M2 State machine and idempotency | Concurrent creation, replay, transitions and cancellation race passed | Creation replay and delivery sequence verified |
-| M3 Rider location | GEO bounds, stale exclusion and 100 moving riders passed | Moving riders verified, offline boundary only checked locally here |
-| M4 Async dispatch | Final-slot race, expiry handoff and 300 deliveries passed | 300 deliveries in 90.043 s with zero observed duplicates or capacity violations |
-| M5 SSE and ETA | Snapshot, ownership, live updates and Last-Event-ID replay passed | Partial. Live tracking verified, reconnect tested locally |
-| M6 Signed payments | Forgery, stale signature, replay, amount and paid gate checked | Signed payment and replay verified |
-| M7 Support and ops | Deterministic named tools, access denial and mocked provider tested. Ops classification implemented | Partial. Earlier grounded fallback verified. External LLM inference disabled and unverified |
-| M8 Engineering | Clean installs, builds, lint, types, unit and integration checks | Previous HTTPS run passed 19/19. Updated CI awaits a remote run |
-| G1 and G2 | Dispatch race suite and simulator with 200/100 defaults and 300-order evaluation option | Both 200/100 and 300/100 workloads verified |
-| Bonus batching | Two-order stop sequence and capacity verified | No separate live assertion |
-| Bonus surge | Distance ordering and scarcity adjustment verified on/off | No separate live assertion |
-| Bonus distributed rate limits | Shared Redis bucket verified across two local processes during audit | No separate live assertion |
+| M1 JWT roles, validation and docs | Ownership, malformed input and schema tests passed | JWT workflow passed. Swagger reviewed for actors, order creation, webhook, tracking and support |
+| M2 State and idempotency | Concurrent creation, transitions and cancellation race passed | Creation replay and delivery workflow passed |
+| M3 Rider location | GEO bounds, stale exclusion and moving riders passed | Rider movement passed. The 60-second boundary was checked locally |
+| M4 Async dispatch | Final-slot race, expiry handoff and 300 deliveries passed | Six riders delivered 12/12 orders in 27.2 s. Dispatch p95 was 1,005 ms with zero observed duplicate assignments or capacity violations |
+| M5 Tracking and ETA | SSE authorization, snapshot, movement and Last-Event-ID replay passed | Live SSE passed. Remaining-stop ETAs of 164 s and 189 s matched independent route sums |
+| M6 Signed payments | Forgery, stale signatures, amount, replay and paid gate checked | Signed payment and replay passed |
+| M7 Support and ops | Named tools, access control, delay counts and mocked provider tested | Grounded deterministic fallback passed. External LLM inference remains disabled and unverified |
+| Engineering | Clean builds, lint, typechecks and tests passed | Healthy deployment and 19/19 HTTPS checks |
+| G1 and G2 | Race tests and simulator with 200/100 defaults and a 300-order option | Large AWS runs belong to the previous revision, detailed below |
+| Bonus batching | Two-order stop sequence and capacity verified | Compatible batching passed. Incompatible destination and third order were rejected |
+| Bonus surge | Nearest selection and scarcity scoring tested with surge off and on | Surge-aware assignment passed |
+| Bonus rate limiting | Two local processes shared a Redis bucket | 12 of 72 requests throttled, then API recovered. Live test used one API instance |
+
+See [AWS test results](AWS_TEST_RESULTS.md) for evidence by revision. Competition scoring remains with the evaluators.
 
 The 26 December local run delivered 300/300 with 100 moving riders in **90.141 s** by database timestamps. No duplicate assignments, capacity violations, counter mismatches or workflow errors were observed. The CLI took 126 s including its fixed completion window. Use an isolated local API and worker, set `DURATION_SECONDS=85`, and run `npm --prefix backend run simulate -- --evaluation --all-moving`. Use the timing SQL in the AWS report against the matching local cohort.
 
-- AWS production site and API origin verified 25 December 2026: [Tomato Live](https://tomato-live.duckdns.org) · [Swagger UI](https://tomato-live.duckdns.org/docs/) · [OpenAPI JSON](https://tomato-live.duckdns.org/openapi.json)
 - Local OpenAPI UI: `http://localhost:3000/docs`
 - Local OpenAPI JSON: `http://localhost:3000/openapi.json`
-- Latest local verification and release gates are in [PRE_DEPLOYMENT_AUDIT.md](./PRE_DEPLOYMENT_AUDIT.md).
+- [Final submission audit and post-fix checklist](FINAL_SUBMISSION_AUDIT.md#post-fix-verification-26-december-2026)
 - Architecture and invariants: [ARCHITECTURE.md](./ARCHITECTURE.md)
 - AI assistance record: [AI_USAGE_LOG.md](./AI_USAGE_LOG.md)
 
@@ -113,7 +118,7 @@ Requirements: Node.js 22+, npm, Docker Compose v2. Docker is optional if Postgre
 ```powershell
 if (!(Test-Path .env)) { Copy-Item .env.example .env }
 # Set JWT_SECRET to a random value of at least 32 characters.
-# For local evaluator-contract testing only, set PAYMENT_WEBHOOK_SECRET=whsec_aiopen_r2_test in .env.
+# For evaluator testing, copy the published webhook fixture from PROBLEM_STATEMENT.md into .env.
 npm --prefix backend ci
 docker compose up -d postgres redis
 npm --prefix backend run db:migrate
@@ -139,7 +144,7 @@ docker compose up -d --build --wait
 
 Compose starts a one-shot, non-destructive `prisma migrate deploy` service before the API/worker, then serves the web app at `http://localhost:5173`. The API remains available at `http://localhost:3000`. PostgreSQL and Redis data use named volumes. Redis is configured with AOF and `noeviction`, required for reliable BullMQ operation.
 
-Environment values are validated at startup. `DATABASE_URL`, `REDIS_URL`, `JWT_SECRET`, and `PAYMENT_WEBHOOK_SECRET` are required. For this project's local evaluator-contract demo, set `PAYMENT_WEBHOOK_SECRET=whsec_aiopen_r2_test` in the ignored local `.env`; do not commit `.env`. Use the published test value only for competition fixtures, including the hosted competition mode. Rotate it before opening the portfolio. `.env.example` intentionally leaves the value blank.
+Environment values are validated at startup. `DATABASE_URL`, `REDIS_URL`, `JWT_SECRET`, and `PAYMENT_WEBHOOK_SECRET` are required. For evaluator testing, set `PAYMENT_WEBHOOK_SECRET` in the ignored local `.env` using the published fixture in [the brief](PROBLEM_STATEMENT.md). Use that fixture only for competition testing. Keep public demo credentials separate.
 
 ## Frontend development
 
@@ -233,9 +238,11 @@ The k6 scenario drives 100 rider virtual users and 300 order workflows over 120 
 
 ## Deployment
 
+The current AWS verification is dated [26 December](AWS_TEST_RESULTS.md). The following large workloads are historical results from the previous revision.
+
 The [AWS deployment guide](AWS_DEPLOYMENT.md) covers the isolated evaluator and public demo stacks. On 25 December 2026, revision `e9b7c75` delivered all 510 internal benchmark orders on one Mumbai EC2 m7i-flex.large. The 200- and 300-order runs completed delivery in 89.213 and 90.043 seconds respectively. Both scripts ran for 125 seconds including a fixed completion window.
 
-The separate public HTTPS verification passed all 19 checks and delivered one additional order, bringing the total to 511. Grounded AI support fallback passed. Live external LLM inference remains unverified. See [AWS test results and reproduction commands](AWS_TEST_RESULTS.md).
+On 25 December the separate public HTTPS verification passed all 19 checks and delivered one additional order, bringing the total to 511. Grounded AI support fallback passed. Live external LLM inference remains unverified. See [AWS test results and reproduction commands](AWS_TEST_RESULTS.md).
 
 For the free Render configuration, follow [RENDER_DEPLOYMENT.md](RENDER_DEPLOYMENT.md) and review the [resource-constrained results](RENDER_TESTS.md). The hosted API and worker run as separate processes in one Docker service. The frontend is a Static Site. Portfolio mode enables a bounded cross-origin dashboard. Competition mode reserves the backend for evaluator traffic. Check the shared workspace limits before provisioning anything.
 
@@ -243,7 +250,7 @@ The backend Docker image runs as a non-root user and can serve independent API a
 
 ## Evaluation release and local verification
 
-The local dashboard uses the control profile. Use `/docs` as the evaluator landing page. Evaluation deployments return HTTP 403 for demo sessions. The separate hosted portfolio mode enables demo sessions with public evaluation disabled. The evaluator API excludes the root development env file and uses explicit Compose settings. External inference stays off. All five long-running evaluation services restart unless stopped. Migration runs once per release.
+The local dashboard uses the control profile. Use `/docs` as the evaluator landing page. The competition API returns HTTP 403 for demo sessions. On AWS, the reverse proxy routes public demo requests to a separate portfolio API. The separate hosted portfolio mode enables demo sessions with public evaluation disabled. The evaluator API excludes the root development env file and uses explicit Compose settings. External inference stays off. All five long-running evaluation services restart unless stopped. Migration runs once per release.
 
 The default stack leaves actor creation off. Use a separate Compose project for the competition. Keep local settings in ignored .env or the host secret manager. Supply EVAL_JWT_SECRET with at least 32 fresh random characters, EVAL_ORIGIN with the HTTPS frontend origin and PAYMENT_WEBHOOK_SECRET with the value required by the brief. Use a dedicated database and Redis. Never reuse the publicly specified evaluator value for real payments.
 

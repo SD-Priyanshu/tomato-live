@@ -1,5 +1,9 @@
 # Tomato Live | Round 2 backend submission audit
 
+**Current verdict — READY WITH LIMITATIONS** for `c9f0b8c`. See [post-fix verification and submission checklist](#post-fix-verification-26-december-2026). The earlier assessment and estimates below apply to `e76d397` only.
+
+## Historical assessment of e76d397
+
 **26 December 2026 · NOT READY · Unofficial estimate 87/100 core, +0 confirmed live bonus, 87/130 overall.** If the judges validate and award the single +30 live bonus, the same core estimate becomes 117/130. No official simulator or scoring result is available.
 
 I would hold submission for the five-day history check and a green build. The backend cleared the local 300-order target. The public branch spans only four commit dates and its latest CI run fails before tests. M7 has a real gap between grounded fallback and executing named tools in the deployed path.
@@ -111,3 +115,30 @@ The recorded 19/19 HTTPS checks align with the staged assertions in `backend/scr
 6. **Low** — Update the role diagram, consolidate README status, distinguish evaluator identities from cohort isolation, document simulator timing and refresh the AI log. Keep old reports clearly dated.
 
 **Final verdict — NOT READY at e76d397.** The core workflow is credible and met the local timing target. The explicit history discrepancy, failed public CI and partial hosted tool execution make an unconditional submission recommendation unwarranted. No application or deployment files changed, and no commit, push or deployment was performed.
+
+## Post-fix verification 26 December 2026
+
+**READY WITH LIMITATIONS** for [c9f0b8c](https://github.com/SD-Priyanshu/tomato-live/commit/c9f0b8c). This section supersedes the earlier NOT READY verdict, outstanding release gates and score estimate for e76d397. The original findings above remain a historical record. No official score or bonus award is claimed.
+
+### Evidence and changes since the audit
+
+- **Public history and CI.** Anonymous GitHub checks confirmed public main at c9f0b8c and [CI #11](https://github.com/SD-Priyanshu/tomato-live/actions/runs/51914252237) succeeded. Local Git shows 11 commits on five consecutive dates, 22–26 December. The new commit contains substantive fixes. The reported CI duration was 56 seconds. Backend unit tests passed 41/41, integration tests passed 20 with one intentional live-provider skip, and frontend tests passed 2/2.
+- **Contract and regression coverage.** `backend/src/openapi.ts` and `backend/tests/unit/openapi.test.ts` cover mandatory operations and schemas. The integration suite now checks competition for the last rider slot, expiry handoff, Last-Event-ID replay and nearest versus surge scoring. No dispatch, migration or deployment configuration change was required. The post-fix local 300-order run with 100 moving riders finished delivery in 90.141 seconds with zero observed duplicates, capacity violations or workflow errors.
+- **Support.** The deterministic router executes `get_order_status`, `get_order_eta`, `classify_delay_reason` and, for location questions, `get_rider_location`. Tool execution and access denial are covered in `backend/tests/unit/support.test.ts` and `backend/tests/integration/workflow.test.ts`. Live grounded fallback passed. External LLM inference remains disabled and unverified.
+- **Deployment.** The [owner-reported AWS verification](AWS_TEST_RESULTS.md) covers four successful backend image builds, nine healthy containers, 19/19 HTTPS checks, Swagger review and normal and incognito browser access. Independent read-only checks returned 200 for the homepage, both Swagger URLs, OpenAPI, liveness and readiness. Production transactions were not repeated for this documentation review.
+- **Current live workload.** Six riders delivered 12/12 orders in 27.2 seconds with p95 dispatch of 1,005 ms and zero observed duplicate assignments or capacity violations. The AWS results of 200 orders in 89.213 seconds and 300 in 90.043 seconds are historical measurements from e9b7c75. The current small run cannot establish the official simulator result.
+- **Bonus evidence.** Live batching, incompatible destination rejection, third-order rejection and surge assignment passed. Remaining-stop ETAs of 164 and 189 seconds matched independent route sums. The hosted rate test throttled 12 of 72 requests and recovered. Shared enforcement across API processes was checked locally.
+
+### Final submission checklist
+
+- [x] Public repository, five commit dates, passing CI and accessible [live link](https://tomato-live.duckdns.org/).
+- [x] [README](README.md) covers setup, environment example, local test logins, feature status and [AI usage](AI_USAGE_LOG.md). [Architecture](ARCHITECTURE.md) includes diagrams, data model, trade-offs and isolation.
+- [x] Required API paths, evaluator hooks, signed webhook, tracking and support retained. The supplied brief does not enumerate additional tool names.
+- [x] No confirmed private credentials found in the reviewed repository and local history. Pattern checks cannot prove complete absence.
+- [x] Walkthrough topics documented in [architecture](ARCHITECTURE.md) including duplicate prevention, late acceptance and location ingestion.
+- [ ] Compare the [GitHub creation time](https://api.github.com/repos/SD-Priyanshu/tomato-live) of 22 December 2026, 15:48:39 IST with the organizer's actual unlock time and confirm the five dates fall in the official window. The supplied brief omits those timestamps.
+- [ ] Review and publish the documentation changes before submitting the public repository and live URL through the competition portal. Portal submission has not been verified.
+
+### Remaining limitations
+
+An intermittent repeated-click UI concern was observed without reliable reproduction or a confirmed cause. The hosted stream cap, possible surge preference for a farther rider, asynchronous expiry scheduling and recovery limitations described above remain relevant. The new tests cover specific cases and do not establish exhaustive failure recovery. No confirmed technical submission blocker was found in this review.
